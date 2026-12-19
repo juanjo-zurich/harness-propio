@@ -85,6 +85,111 @@ if command -v python3 >/dev/null 2>&1; then
   fi
 fi
 
+install_engram_github_release() {
+  local target_dir="${HOME}/.local/bin"
+  if [[ "${DRY_RUN}" -eq 1 ]]; then
+    echo "[dry-run] descargar Engram desde GitHub Releases (verificación SHA-256) -> ${target_dir}/engram"
+    return 0
+  fi
+  echo "[deps] Instalando Engram desde GitHub Releases (verificando SHA-256)..."
+  TARGET_DIR="${target_dir}" python3 - <<'PY'
+import hashlib
+import json
+import os
+import platform
+import shutil
+import stat
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+os_name = platform.system().lower()
+machine = platform.machine().lower()
+arch_map = {
+    "x86_64": "amd64",
+    "amd64": "amd64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+}
+if os_name not in ("linux", "darwin") or machine not in arch_map:
+    print(f"[deps] AVISO: plataforma sin binario precompilado ({os_name}/{machine}).", file=sys.stderr)
+    raise SystemExit(1)
+arch = arch_map[machine]
+
+api_url = "https://api.github.com/repos/Gentleman-Programming/engram/releases/latest"
+req = urllib.request.Request(api_url, headers={"Accept": "application/vnd.github+json", "User-Agent": "harness-propio"})
+with urllib.request.urlopen(req, timeout=30) as resp:
+    release = json.loads(resp.read().decode("utf-8"))
+
+assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", []) if "name" in a and "browser_download_url" in a}
+archive_suffix = f"_{os_name}_{arch}.tar.gz"
+archive_name = next((n for n in sorted(assets) if n.startswith("engram_") and n.endswith(archive_suffix)), None)
+checksums_name = "checksums.txt" if "checksums.txt" in assets else None
+
+if not archive_name or not checksums_name:
+    print(f"[deps] AVISO: no se encontró {archive_suffix} o checksums.txt en la última release de Engram.", file=sys.stderr)
+    raise SystemExit(1)
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp_path = Path(tmp)
+    archive_path = tmp_path / archive_name
+    checksums_path = tmp_path / checksums_name
+    urllib.request.urlretrieve(assets[archive_name], archive_path)
+    urllib.request.urlretrieve(assets[checksums_name], checksums_path)
+
+    expected = None
+    for line in checksums_path.read_text(encoding="utf-8").splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[1].lstrip("*") == archive_name:
+            expected = parts[0].lower()
+            break
+    if not expected:
+        print(f"[deps] ERROR: checksum no encontrado para {archive_name}.", file=sys.stderr)
+        raise SystemExit(1)
+
+    sha = hashlib.sha256()
+    with archive_path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            sha.update(chunk)
+    actual = sha.hexdigest().lower()
+    if actual != expected:
+        print(f"[deps] ERROR: SHA-256 inválido para {archive_name} (esperado {expected}, real {actual}).", file=sys.stderr)
+        raise SystemExit(1)
+
+    target_dir = Path(os.environ["TARGET_DIR"])
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_bin = target_dir / "engram"
+
+    with tarfile.open(archive_path, "r:gz") as tf:
+        bin_member = None
+        for member in tf.getmembers():
+            member_path = Path(member.name)
+            if member_path.is_absolute() or ".." in member_path.parts:
+                print(f"[deps] ERROR: ruta insegura en archivo tar: {member.name}", file=sys.stderr)
+                raise SystemExit(1)
+            if member.isfile() and member_path.name == "engram":
+                bin_member = member
+                break
+        if bin_member is None:
+            print("[deps] ERROR: no se encontró el binario 'engram' dentro del archivo.", file=sys.stderr)
+            raise SystemExit(1)
+        extracted = tf.extractfile(bin_member)
+        if extracted is None:
+            raise SystemExit(1)
+        with target_bin.open("wb") as out:
+            shutil.copyfileobj(extracted, out)
+
+    mode = target_bin.stat().st_mode
+    target_bin.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    print(f"[deps] Engram instalado y verificado (SHA-256): {target_bin}")
+PY
+  if [[ ":${PATH}:" != *":${target_dir}:"* ]]; then
+    echo "[deps] Nota: añade ${target_dir} a tu PATH si aún no está incluido."
+  fi
+}
+
 # Engram persistent memory binary
 if ! check_bin engram; then
   if command -v brew >/dev/null 2>&1; then
@@ -93,6 +198,8 @@ if ! check_bin engram; then
   elif command -v go >/dev/null 2>&1; then
     echo "[deps] Instalando Engram vía go install..."
     run_cmd go install github.com/Gentleman-Programming/engram/cmd/engram@latest
+  elif command -v python3 >/dev/null 2>&1; then
+    install_engram_github_release || echo "[deps] AVISO: fallback GitHub Releases falló; instala Engram manualmente desde https://github.com/Gentleman-Programming/engram" >&2
   else
     echo "[deps] Instala Engram manualmente: brew install gentleman-programming/tap/engram (o https://github.com/Gentleman-Programming/engram)"
   fi

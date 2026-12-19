@@ -35,9 +35,12 @@ WITH_GSD=1
 EXPLICIT_GSD=0
 WITH_SKILLS=1
 WITH_GIT_HOOKS=-1
+GLOBAL_GIT_HOOKS=0
+EXPLICIT_NO_GIT_HOOKS=0
 PROFILE="core"
 PACK=""
 WITH_MCP=1
+OPTIONAL_MCPS=""
 DRY_RUN=0
 RUN_VERIFY=0
 FROM_LOCAL=""
@@ -58,13 +61,15 @@ Opciones:
   --with-gsd            Ejecuta el instalador de GSD (npx --yes get-shit-done-cc@latest) [defecto]
   --no-gsd              Omite la instalación de GSD
   --with-git-hooks      Instala .githooks/pre-commit (secretos + GSD) en proyectos Git [defecto en --project]
-  --no-git-hooks        Omite la instalación de .githooks/pre-commit
+  --global-git-hooks    Instala ~/.githooks/pre-commit global encadenando hooks locales [defecto en --all]
+  --no-git-hooks        Omite la instalación de hooks Git (local y global)
   --with-skills         Instala skills bundled y catálogo externo (activado por defecto)
   --no-skills           Omite la instalación de skills externas (mantiene hooks y reglas)
   --profile <p>         Perfil de dependencias/skills: core | full (def: core)
   --pack <nombre>       Filtra skills externas por pack (separado por comas)
   --from-local <dir>    Copia también skills locales desde <dir> al destino de cada agente
   --with-mcp            Registra el servidor MCP de Engram (activado por defecto)
+  --with-optional-mcps <csv|all>  Registra MCPs opcionales de mcp_config.template.json (sin secretos)
   --no-mcp              Omite el registro de MCP
   --dry-run             Muestra lo que se haría sin modificar ningún archivo
   --verify              Ejecuta ./scripts/verify.sh al terminar
@@ -93,6 +98,7 @@ while [[ $# -gt 0 ]]; do
       EXPLICIT_GSD=1
       WITH_SKILLS=1
       WITH_MCP=1
+      if [[ "${EXPLICIT_NO_GIT_HOOKS}" -eq 0 ]]; then GLOBAL_GIT_HOOKS=1; fi
       shift
       ;;
     --update)
@@ -112,7 +118,13 @@ while [[ $# -gt 0 ]]; do
     --with-gsd) WITH_GSD=1; EXPLICIT_GSD=1; shift ;;
     --no-gsd) WITH_GSD=0; EXPLICIT_GSD=1; shift ;;
     --with-git-hooks) WITH_GIT_HOOKS=1; shift ;;
-    --no-git-hooks) WITH_GIT_HOOKS=0; shift ;;
+    --global-git-hooks) GLOBAL_GIT_HOOKS=1; shift ;;
+    --no-git-hooks)
+      WITH_GIT_HOOKS=0
+      GLOBAL_GIT_HOOKS=0
+      EXPLICIT_NO_GIT_HOOKS=1
+      shift
+      ;;
     --with-skills) WITH_SKILLS=1; shift ;;
     --no-skills)
       WITH_SKILLS=0
@@ -123,6 +135,15 @@ while [[ $# -gt 0 ]]; do
     --pack) PACK="${2:-}"; shift 2 ;;
     --from-local) FROM_LOCAL="${2:-}"; shift 2 ;;
     --with-mcp) WITH_MCP=1; shift ;;
+    --with-optional-mcps)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Error: --with-optional-mcps requiere una lista separada por comas o 'all'." >&2
+        exit 1
+      fi
+      OPTIONAL_MCPS="$2"
+      WITH_MCP=1
+      shift 2
+      ;;
     --no-mcp) WITH_MCP=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --verify) RUN_VERIFY=1; shift ;;
@@ -244,20 +265,64 @@ adapter_dir_for() {
   esac
 }
 
+resolve_mcp_target() {
+  local ag="$1"
+  if [[ "${MODE}" == "project" ]]; then
+    case "${ag}" in
+      antigravity) echo "mcpServers|${PROJECT_DIR}/.agents/mcp_config.json" ;;
+      claude) echo "mcpServers|${PROJECT_DIR}/.mcp.json" ;;
+      cursor) echo "mcpServers|${PROJECT_DIR}/.cursor/mcp.json" ;;
+      codex) echo "codex|${PROJECT_DIR}/.codex/config.toml" ;;
+      opencode) echo "opencode|${PROJECT_DIR}/opencode.json" ;;
+      freebuff) echo "mcpServers|${PROJECT_DIR}/.agents/mcp.json" ;;
+    esac
+  else
+    case "${ag}" in
+      antigravity) echo "mcpServers|${HOME}/.gemini/config/mcp_config.json" ;;
+      claude) echo "mcpServers|${HOME}/.claude.json" ;;
+      cursor) echo "mcpServers|${HOME}/.cursor/mcp.json" ;;
+      codex) echo "codex|${HOME}/.codex/config.toml" ;;
+      opencode) echo "opencode|${HOME}/.config/opencode/opencode.json" ;;
+      freebuff) echo "mcpServers|${HOME}/.agents/mcp.json" ;;
+    esac
+  fi
+}
+
 GSD_RAN=0
 for ag in "${AGENTS[@]}"; do
   ad="$(adapter_dir_for "${ag}")"
   bash "${SCRIPT_DIR}/adapters/${ad}/install.sh" \
     "${SCRIPT_DIR}" "${MODE}" "${PROJECT_DIR}" "${WITH_MCP}" "${DRY_RUN}" "${ENGRAM_BIN}"
 
+  if [[ "${WITH_MCP}" -eq 1 && -n "${OPTIONAL_MCPS}" ]]; then
+    spec="$(resolve_mcp_target "${ag}")"
+    mcp_fmt="${spec%%|*}"
+    mcp_target="${spec#*|}"
+    OPT_CMD=(
+      python3 "${SCRIPT_DIR}/scripts/config_merge.py" merge-optional-mcps
+      --template "${SCRIPT_DIR}/mcp/mcp_config.template.json"
+      --names "${OPTIONAL_MCPS}"
+      --format "${mcp_fmt}"
+      --target "${mcp_target}"
+    )
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+      echo "[dry-run] ${OPT_CMD[*]}"
+    else
+      "${OPT_CMD[@]}"
+    fi
+  fi
+
   if [[ "${WITH_SKILLS}" -eq 1 ]]; then
     DEST_SKILLS="$(resolve_skills_dest "${ag}")"
     SKILL_ARGS=(--dest "${DEST_SKILLS}" --agent "${ag}" --profile "${PROFILE}")
     [[ -n "${PACK}" ]] && SKILL_ARGS+=(--pack "${PACK}")
     [[ -n "${FROM_LOCAL}" ]] && SKILL_ARGS+=(--from-local "${FROM_LOCAL}")
-    if [[ "${WITH_GSD}" -eq 1 && "${GSD_RAN}" -eq 0 ]]; then
-      SKILL_ARGS+=(--with-gsd)
-      GSD_RAN=1
+    if [[ "${WITH_GSD}" -eq 1 ]]; then
+      if [[ "${GSD_RAN}" -eq 0 ]]; then
+        SKILL_ARGS+=(--with-gsd)
+        GSD_RAN=1
+      fi
+      SKILL_ARGS+=(--propagate-gsd)
     fi
     [[ "${DRY_RUN}" -eq 1 ]] && SKILL_ARGS+=(--dry-run)
     bash "${SCRIPT_DIR}/scripts/install-skills.sh" "${SKILL_ARGS[@]}"
@@ -282,6 +347,30 @@ EOF
     chmod +x "${PROJECT_DIR}/.githooks/pre-commit"
     git -C "${PROJECT_DIR}" config core.hooksPath .githooks
     echo "[install] Git pre-commit universal instalado en ${PROJECT_DIR}/.githooks/pre-commit (secretos + GSD para todos los agentes)"
+  fi
+elif [[ "${MODE}" == "global" && "${GLOBAL_GIT_HOOKS}" -eq 1 ]]; then
+  GLOBAL_HOOKS_DIR="${HOME}/.githooks"
+  if [[ "${DRY_RUN}" -eq 1 ]]; then
+    echo "[dry-run] copiar git_pre_commit.py y pre_tool_guard.py -> ${GLOBAL_HOOKS_DIR}/harness/"
+    echo "[dry-run] instalar ${GLOBAL_HOOKS_DIR}/pre-commit (encadena hook local + git_pre_commit.py)"
+    echo "[dry-run] git config --global core.hooksPath ${GLOBAL_HOOKS_DIR}"
+  else
+    mkdir -p "${GLOBAL_HOOKS_DIR}/harness"
+    cp "${SCRIPT_DIR}/hooks/git_pre_commit.py" "${GLOBAL_HOOKS_DIR}/harness/git_pre_commit.py"
+    cp "${SCRIPT_DIR}/hooks/pre_tool_guard.py" "${GLOBAL_HOOKS_DIR}/harness/pre_tool_guard.py"
+    chmod +x "${GLOBAL_HOOKS_DIR}/harness/git_pre_commit.py" "${GLOBAL_HOOKS_DIR}/harness/pre_tool_guard.py"
+    cat > "${GLOBAL_HOOKS_DIR}/pre-commit" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+GIT_DIR_LOCAL="$(git rev-parse --git-dir 2>/dev/null || true)"
+if [[ -n "${GIT_DIR_LOCAL}" && -x "${GIT_DIR_LOCAL}/hooks/pre-commit" ]]; then
+  "${GIT_DIR_LOCAL}/hooks/pre-commit" "$@" || exit $?
+fi
+exec python3 "${HOME}/.githooks/harness/git_pre_commit.py"
+EOF
+    chmod +x "${GLOBAL_HOOKS_DIR}/pre-commit"
+    git config --global core.hooksPath "${GLOBAL_HOOKS_DIR}"
+    echo "[install] Git pre-commit global instalado en ${GLOBAL_HOOKS_DIR}/pre-commit (encadena hooks locales)"
   fi
 fi
 

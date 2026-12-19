@@ -182,6 +182,10 @@ for ag in targets:
 if proj and (proj / ".git").is_dir():
     hook_file = proj / ".githooks" / "pre-commit"
     add_check("git", "pre-commit", "ok" if hook_file.is_file() else "warning", str(hook_file))
+elif not proj:
+    global_hook = home / ".githooks" / "pre-commit"
+    if global_hook.is_file() and "git_pre_commit.py" in global_hook.read_text(encoding="utf-8", errors="ignore"):
+        add_check("git", "global-pre-commit", "ok", str(global_hook))
 
 errors = sum(1 for c in checks if c["status"] == "error")
 warnings = sum(1 for c in checks if c["status"] == "warning")

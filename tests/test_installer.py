@@ -18,9 +18,16 @@ HYGIENE_PY = ROOT_DIR / "scripts" / "check_hygiene.py"
 
 
 class TestInstallerAndAdapters(unittest.TestCase):
-    def _run_install(self, args: list[str], fake_home: Path) -> subprocess.CompletedProcess[str]:
+    def _run_install(
+        self,
+        args: list[str],
+        fake_home: Path,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
         env["HOME"] = str(fake_home)
+        if extra_env:
+            env.update(extra_env)
         return subprocess.run(
             ["bash", str(INSTALL_SH), *args],
             env=env,
@@ -337,6 +344,191 @@ class TestInstallerAndAdapters(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
             self.assertNotEqual(hp.returncode, 0)
+
+    def test_manifest_skills_cli_entries_have_owner_repo(self) -> None:
+        manifest = json.loads((ROOT_DIR / "skills" / "manifest.json").read_text(encoding="utf-8"))
+        skills = manifest.get("skills", [])
+        self.assertTrue(skills)
+        local_mirrors = [s.get("id") for s in skills if s.get("kind") == "local-mirror"]
+        self.assertEqual(local_mirrors, [], f"Unexpected local-mirror entries: {local_mirrors}")
+        cli_entries = [s for s in skills if s.get("kind") == "skills-cli"]
+        self.assertGreaterEqual(len(cli_entries), 10)
+        for entry in cli_entries:
+            src = str(entry.get("source", ""))
+            parts = src.split("/")
+            self.assertEqual(len(parts), 2, f"Expected owner/repo for {entry.get('id')}: {src}")
+            self.assertTrue(parts[0] and parts[1], f"Empty owner or repo in {src}")
+
+    def test_gsd_propagation_copies_gsd_skills_to_freebuff(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp)
+            src_gsd = fake_home / ".gemini" / "config" / "skills" / "gsd-progress"
+            src_gsd.mkdir(parents=True)
+            (src_gsd / "SKILL.md").write_text("---\nname: gsd-progress\ndescription: Progress\n---\n", encoding="utf-8")
+
+            inst = self._run_install(["--agent", "freebuff", "--global", "--no-skills", "--with-mcp"], fake_home)
+            self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
+
+            fb_skills = fake_home / ".agents" / "skills"
+            env = os.environ.copy()
+            env["HOME"] = str(fake_home)
+            prop = subprocess.run(
+                [
+                    "bash",
+                    str(ROOT_DIR / "scripts" / "install-skills.sh"),
+                    "--dest",
+                    str(fb_skills),
+                    "--agent",
+                    "freebuff",
+                    "--pack",
+                    "none",
+                    "--propagate-gsd",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(prop.returncode, 0, prop.stdout + prop.stderr)
+            self.assertTrue((fb_skills / "gsd-progress" / "SKILL.md").is_file())
+
+            doc = subprocess.run(
+                ["bash", str(DOCTOR_SH), "--agent", "freebuff", "--json"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
+            gsd_check = next(
+                c for c in json.loads(doc.stdout)["checks"]
+                if c["category"] == "freebuff" and c["name"] == "gsd"
+            )
+            self.assertEqual(gsd_check["status"], "ok")
+
+    def test_global_git_hooks_install_chain_and_uninstall(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as repo_tmp:
+            fake_home = Path(home_tmp)
+            gitconfig = fake_home / ".gitconfig"
+            gitconfig.write_text("", encoding="utf-8")
+            extra_env = {
+                "GIT_CONFIG_GLOBAL": str(gitconfig),
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+            env = os.environ.copy()
+            env["HOME"] = str(fake_home)
+            env.update(extra_env)
+
+            inst = self._run_install(
+                ["--agent", "freebuff", "--global", "--no-skills", "--global-git-hooks"],
+                fake_home,
+                extra_env=extra_env,
+            )
+            self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
+            gh_hook = fake_home / ".githooks" / "pre-commit"
+            self.assertTrue(gh_hook.is_file())
+            self.assertTrue((fake_home / ".githooks" / "harness" / "git_pre_commit.py").is_file())
+            self.assertTrue((fake_home / ".githooks" / "harness" / "pre_tool_guard.py").is_file())
+
+            hp = subprocess.run(
+                ["git", "config", "--global", "--get", "core.hooksPath"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(hp.returncode, 0)
+            self.assertEqual(Path(hp.stdout.strip()).resolve(), (fake_home / ".githooks").resolve())
+
+            doc = subprocess.run(
+                ["bash", str(DOCTOR_SH), "--agent", "freebuff", "--json"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
+            gh_check = next(
+                c for c in json.loads(doc.stdout)["checks"]
+                if c["category"] == "git" and c["name"] == "global-pre-commit"
+            )
+            self.assertEqual(gh_check["status"], "ok")
+
+            # Verify repo-local pre-commit hook is chained and global hook still enforces .env blocking
+            repo = Path(repo_tmp)
+            subprocess.run(["git", "init", "-b", "main"], cwd=repo, env=env, check=True, capture_output=True)
+            marker = repo / ".local_hook_ran"
+            local_hook = repo / ".git" / "hooks" / "pre-commit"
+            local_hook.parent.mkdir(parents=True, exist_ok=True)
+            local_hook.write_text(f"#!/usr/bin/env bash\ntouch '{marker}'\n", encoding="utf-8")
+            local_hook.chmod(0o755)
+
+            (repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+            subprocess.run(["git", "add", "README.md"], cwd=repo, env=env, check=True, capture_output=True)
+            ok_commit = subprocess.run(
+                ["git", "commit", "-m", "chore: demo"],
+                cwd=repo, env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(ok_commit.returncode, 0, ok_commit.stdout + ok_commit.stderr)
+            self.assertTrue(marker.is_file(), "Expected repo-local pre-commit hook to be chained")
+
+            (repo / ".env").write_text("SECRET_VAL=placeholder\n", encoding="utf-8")
+            subprocess.run(["git", "add", "-f", ".env"], cwd=repo, env=env, check=True, capture_output=True)
+            bad_commit = subprocess.run(
+                ["git", "commit", "-m", "bad: env"],
+                cwd=repo, env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(bad_commit.returncode, 0, "Expected global pre-commit to block .env")
+
+            # Uninstall removes global pre-commit hook, harness dir, and core.hooksPath
+            un = self._run_install(
+                ["--uninstall", "--agent", "freebuff", "--global"],
+                fake_home,
+                extra_env=extra_env,
+            )
+            self.assertEqual(un.returncode, 0, un.stdout + un.stderr)
+            self.assertFalse(gh_hook.exists())
+            self.assertFalse((fake_home / ".githooks" / "harness").exists())
+            hp_after = subprocess.run(
+                ["git", "config", "--global", "--get", "core.hooksPath"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(hp_after.returncode, 0)
+
+    def test_with_optional_mcps_merges_across_formats(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp)
+            args = [
+                "--agent", "all", "--global", "--no-skills",
+                "--with-optional-mcps", "context7,codegraph",
+            ]
+            r1 = self._run_install(args, fake_home)
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            self.assertIn("CONTEXT7_API_KEY", r1.stdout)
+
+            ag_mcp = json.loads((fake_home / ".gemini" / "config" / "mcp_config.json").read_text(encoding="utf-8"))
+            self.assertIn("engram", ag_mcp["mcpServers"])
+            self.assertIn("context7", ag_mcp["mcpServers"])
+            self.assertIn("codegraph", ag_mcp["mcpServers"])
+            self.assertEqual(ag_mcp["mcpServers"]["context7"]["env"]["CONTEXT7_API_KEY"], "${CONTEXT7_API_KEY}")
+
+            fb_mcp = json.loads((fake_home / ".agents" / "mcp.json").read_text(encoding="utf-8"))
+            self.assertIn("context7", fb_mcp["mcpServers"])
+            self.assertIn("codegraph", fb_mcp["mcpServers"])
+
+            oc_cfg = json.loads((fake_home / ".config" / "opencode" / "opencode.json").read_text(encoding="utf-8"))
+            self.assertEqual(oc_cfg["mcp"]["context7"]["type"], "local")
+            self.assertEqual(oc_cfg["mcp"]["context7"]["environment"]["CONTEXT7_API_KEY"], "${CONTEXT7_API_KEY}")
+            self.assertEqual(oc_cfg["mcp"]["codegraph"]["command"], ["codegraph", "serve"])
+
+            codex_toml = (fake_home / ".codex" / "config.toml").read_text(encoding="utf-8")
+            self.assertIn("[mcp_servers.context7]", codex_toml)
+            self.assertIn("[mcp_servers.codegraph]", codex_toml)
+            self.assertIn('CONTEXT7_API_KEY = "${CONTEXT7_API_KEY}"', codex_toml)
+
+            # Re-run to verify idempotency
+            r2 = self._run_install(args, fake_home)
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            codex_toml2 = (fake_home / ".codex" / "config.toml").read_text(encoding="utf-8")
+            self.assertEqual(codex_toml2.count("[mcp_servers.context7]"), 1)
+            self.assertEqual(codex_toml2.count("[mcp_servers.codegraph]"), 1)
 
     def test_github_actions_ci_workflow_valid(self) -> None:
         wf = ROOT_DIR / ".github" / "workflows" / "verify.yml"

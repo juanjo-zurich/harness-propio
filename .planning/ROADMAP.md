@@ -14,4 +14,4 @@
 - [x] **Phase 5: Ciclo de vida (`--uninstall`, `--update` y drift)** (`LIFE-01`, `LIFE-02`)
   - Implementar desinstalación limpia usando respaldos `.bak.<timestamp>`, actualización idempotente y detección de *drift* en `doctor.sh`.
 - [ ] **Phase 6: Pruebas E2E multi-SO y mantenimiento de catálogo** (`E2E-01`)
-  - Verificar instalación real con Freebuff, Claude Code y Codex en entorno limpio y revisar entradas de `skills/manifest.json`.
+  - Catálogo `owner/repo`, propagación GSD, `--global-git-hooks`, `--with-optional-mcps` y fallback binario de Engram completados; pendiente verificación E2E real con Freebuff, Claude Code y Codex en máquina limpia.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Instala skills propias (bundled), GSD (get-shit-done-cc), catálogo externo o copia local.
-# Uso: bash scripts/install-skills.sh --dest <skills-dir> [--agent <name>] [--profile core|full] [--pack <name>] [--with-gsd] [--from-local <dir>] [--dry-run]
+# Uso: bash scripts/install-skills.sh --dest <skills-dir> [--agent <name>] [--profile core|full] [--pack <name>] [--with-gsd] [--propagate-gsd] [--from-local <dir>] [--dry-run]
 
 set -euo pipefail
 
@@ -13,6 +13,7 @@ AGENT="antigravity"
 PROFILE="core"
 PACK=""
 WITH_GSD=0
+PROPAGATE_GSD=0
 FROM_LOCAL=""
 DRY_RUN=0
 
@@ -23,10 +24,11 @@ while [[ $# -gt 0 ]]; do
     --profile) PROFILE="${2:-core}"; shift 2 ;;
     --pack) PACK="${2:-}"; shift 2 ;;
     --with-gsd) WITH_GSD=1; shift ;;
+    --propagate-gsd) PROPAGATE_GSD=1; shift ;;
     --from-local) FROM_LOCAL="${2:-}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
-      echo "Uso: bash scripts/install-skills.sh --dest <dir> [--agent <name>] [--profile core|full] [--pack <name>] [--with-gsd] [--from-local <dir>] [--dry-run]"
+      echo "Uso: bash scripts/install-skills.sh --dest <dir> [--agent <name>] [--profile core|full] [--pack <name>] [--with-gsd] [--propagate-gsd] [--from-local <dir>] [--dry-run]"
       exit 0
       ;;
     *)
@@ -131,6 +133,50 @@ PY
   fi
 }
 
+propagate_gsd_skills() {
+  local dest_real
+  if [[ "${DRY_RUN}" -eq 1 ]]; then
+    echo "[dry-run] propagar skills gsd-* disponibles hacia ${DEST}"
+    return 0
+  fi
+  mkdir -p "${DEST}"
+  dest_real="$(cd "${DEST}" && pwd)"
+  DEST_REAL="${dest_real}" python3 - <<'PY'
+import os
+import shutil
+from pathlib import Path
+
+home = Path.home()
+dest = Path(os.environ["DEST_REAL"]).resolve()
+candidates = (
+    home / ".gemini" / "config" / "skills",
+    home / ".claude" / "skills",
+    home / ".agents" / "skills",
+    home / ".codex" / "skills",
+    home / ".cursor" / "skills",
+    home / ".config" / "opencode" / "skills",
+)
+
+copied = 0
+for src_root in candidates:
+    if not src_root.is_dir():
+        continue
+    if src_root.resolve() == dest:
+        continue
+    for entry in sorted(src_root.glob("gsd-*")):
+        if not entry.is_dir() or not (entry / "SKILL.md").is_file():
+            continue
+        target = dest / entry.name
+        if target.exists():
+            continue
+        shutil.copytree(entry, target)
+        copied += 1
+
+if copied:
+    print(f"[skills] Propagadas {copied} skills gsd-* hacia {dest}")
+PY
+}
+
 if [[ "${WITH_GSD}" -eq 1 ]]; then
   if command -v npx >/dev/null 2>&1 || [[ "${DRY_RUN}" -eq 1 ]]; then
     echo "[skills] Ejecutando instalador GSD (get-shit-done-cc@latest) para ${AGENT}..."
@@ -140,11 +186,16 @@ if [[ "${WITH_GSD}" -eq 1 ]]; then
       npx --yes get-shit-done-cc@latest || echo "[skills] AVISO: el instalador de GSD terminó con errores o fue cancelado." >&2
     fi
     relocate_antigravity_gsd
+    propagate_gsd_skills
   else
     echo "[skills] AVISO: npx no disponible; instala Node.js para instalar GSD." >&2
   fi
 elif [[ "${AGENT}" == "antigravity" ]]; then
   relocate_antigravity_gsd
+fi
+
+if [[ "${PROPAGATE_GSD}" -eq 1 && "${WITH_GSD}" -eq 0 ]]; then
+  propagate_gsd_skills
 fi
 
 # 4. External skills declared in skills/manifest.json
@@ -171,20 +222,31 @@ for item in data.get("skills", []):
         continue
     kind = item.get("kind", "")
     if kind in ("skills-cli", "local-mirror", "antigravity-plugin"):
-        print(f"{kind}\t{item.get('id', '')}\t{item.get('source', '')}")
+        print(f"{kind}\t{item.get('id', '')}\t{item.get('source', '')}\t{item.get('skill', '')}")
 PY
 )"
-  while IFS=$'\t' read -r kind sid source; do
+  while IFS=$'\t' read -r kind sid source skill_name; do
     [[ -z "${kind}" ]] && continue
     case "${kind}" in
       skills-cli)
-        if [[ "${DRY_RUN}" -eq 1 ]]; then
-          echo "[dry-run] npx --yes skills add ${source}"
-        elif command -v npx >/dev/null 2>&1; then
-          echo "[skills] Instalando desde catálogo: ${sid} (${source})"
-          npx --yes skills add "${source}" || echo "[skills] AVISO: no se pudo instalar automáticamente ${sid} (${source}); instálala manualmente si procede." >&2
+        if [[ -n "${skill_name}" ]]; then
+          if [[ "${DRY_RUN}" -eq 1 ]]; then
+            echo "[dry-run] npx --yes skills add ${source} --skill ${skill_name} -g -y"
+          elif command -v npx >/dev/null 2>&1; then
+            echo "[skills] Instalando desde catálogo: ${sid} (${source} --skill ${skill_name})"
+            npx --yes skills add "${source}" --skill "${skill_name}" -g -y || echo "[skills] AVISO: no se pudo instalar automáticamente ${sid} (${source}); instálala manualmente si procede." >&2
+          else
+            echo "[skills] AVISO: falta npx para instalar ${sid} (${source})."
+          fi
         else
-          echo "[skills] AVISO: falta npx para instalar ${sid} (${source})."
+          if [[ "${DRY_RUN}" -eq 1 ]]; then
+            echo "[dry-run] npx --yes skills add ${source} -g -y"
+          elif command -v npx >/dev/null 2>&1; then
+            echo "[skills] Instalando desde catálogo: ${sid} (${source})"
+            npx --yes skills add "${source}" -g -y || echo "[skills] AVISO: no se pudo instalar automáticamente ${sid} (${source}); instálala manualmente si procede." >&2
+          else
+            echo "[skills] AVISO: falta npx para instalar ${sid} (${source})."
+          fi
         fi
         ;;
       local-mirror)

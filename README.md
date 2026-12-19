@@ -50,6 +50,12 @@ bash install.sh --agent freebuff --with-deps --with-gsd
 # Instalar los 6 agentes en un proyecto concreto (coexisten sin colisiones)
 bash install.sh --agent all --project /ruta/a/tu-repo
 
+# Activar además MCPs opcionales (sin secretos; usa variables de entorno ${VAR})
+bash install.sh --agent all --with-optional-mcps context7,codegraph
+
+# Activar pre-commit global (encadena hooks locales de cada repo; incluido en --all)
+bash install.sh --agent freebuff --global --global-git-hooks
+
 # Replicar también skills locales adicionales que ya tengas en tu máquina
 bash install.sh --agent all --from-local ~/.agents/skills
 
@@ -100,13 +106,14 @@ Escritos en **Python 3.9+ solo con librería estándar** y vinculados a rutas ab
 - `engineering-standards.md`: seguridad, flujo en 3 fases, tipado estricto, idempotencia y los 4 estados UI + ARIA.
 
 ### 3. Dependencias, GSD, Skills y MCPs
-- **`scripts/install-deps.sh`**: comprueba/instala `git`, `python3` (≥ 3.9), `node`/`npm`/`npx`, `sqlite3`, `jq`, **Engram** (`brew install gentleman-programming/tap/engram` o `go install`), CLI de **Freebuff** (`npm install -g freebuff`) y opcionales de perfil `full` (`ffmpeg`, `yt-dlp`, `gh`).
+- **`scripts/install-deps.sh`**: comprueba/instala `git`, `python3` (≥ 3.9), `node`/`npm`/`npx`, `sqlite3`, `jq`, **Engram** (`brew`, `go install` o binario oficial de GitHub Releases con verificación SHA-256 en macOS/Linux), CLI de **Freebuff** (`npm install -g freebuff`) y opcionales de perfil `full` (`ffmpeg`, `yt-dlp`, `gh`).
 - **`scripts/install-skills.sh` + `skills/manifest.json`**:
   - **Bundled (offline)**: `gauntlet-loop` (`CC-BY-4.0`) y `deep-research` (`Apache-2.0`).
-  - **GSD**: ejecuta `npx --yes get-shit-done-cc@latest` con `--with-gsd`.
-  - **Packs del catálogo**: `core`, `web-creative`, `video-motion`, `automation`, `security-re` y `cloud-workspace`.
+  - **GSD**: ejecuta `npx --yes get-shit-done-cc@latest` con `--with-gsd` y propaga automáticamente las skills `gsd-*` al resto de agentes seleccionados (incluido Freebuff `~/.agents/skills`) mediante `--propagate-gsd`.
+  - **Packs del catálogo**: `core`, `web-creative`, `video-motion`, `automation`, `security-re` y `cloud-workspace` (todas las entradas `skills-cli` apuntan a `owner/repo` reales y se instalan de forma no interactiva con `-g -y`).
   - **Copia local opcional**: `--from-local <dir>` para replicar skills ya instaladas en tu máquina.
-- **`mcp/mcp_config.template.json` + `.env.example`**: Engram activo por defecto y plantillas opcionales (`context7`, `codegraph`, `home-assistant`, `google-developer-knowledge`, `blender`, `earshot`, `rea`) usando únicamente `${VARIABLE}` de entorno.
+- **`mcp/mcp_config.template.json` + `.env.example`**: Engram activo por defecto y plantillas opcionales activables con `--with-optional-mcps <csv|all>` (`context7`, `codegraph`, `home-assistant`, `google-developer-knowledge`, `blender`, `earshot`, `rea`) usando únicamente `${VARIABLE}` de entorno.
+- **Git pre-commit global opcional (`--global-git-hooks`, activo en `--all`)**: instala `~/.githooks/pre-commit` encadenando cualquier hook local `.git/hooks/pre-commit` antes de validar secretos y GSD (`--uninstall` lo limpia si era el último agente global).
 
 ## Seguridad e higiene
 

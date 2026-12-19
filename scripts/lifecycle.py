@@ -296,19 +296,22 @@ def _remove_codex_toml_block(path: Path, dry_run: bool) -> None:
     if not path.is_file():
         return
     text = path.read_text(encoding="utf-8")
-    pattern = re.compile(rf"\n?{re.escape(TOML_START)}.*?{re.escape(TOML_END)}\n?", re.DOTALL)
+    pattern = re.compile(
+        r"\n?# harness-propio:(engram|mcp-[A-Za-z0-9_-]+):start.*?# harness-propio:\1:end\n?",
+        re.DOTALL,
+    )
     if not pattern.search(text):
         return
     new_text = pattern.sub("\n", text).strip()
     if dry_run:
-        print(f"[dry-run] limpiar bloque engram en {path}")
+        print(f"[dry-run] limpiar bloques harness-propio en {path}")
         return
     if not new_text:
         path.unlink()
-        print(f"[uninstall] Eliminado {path} (solo contenía bloque engram)")
+        print(f"[uninstall] Eliminado {path} (solo contenía bloques harness-propio)")
     else:
         _atomic_write_text(path, new_text + "\n")
-        print(f"[uninstall] Bloque engram retirado de {path}")
+        print(f"[uninstall] Bloques harness-propio retirados de {path}")
 
 
 def _clean_hooks_json(path: Path, kind: str, dry_run: bool) -> None:
@@ -382,6 +385,15 @@ def _other_project_states(project_dir: Path, exclude_state: Path) -> list[Path]:
     found: list[Path] = []
     for ag in ALL_AGENTS:
         cand = state_file_for(ag, "project", Path.home(), project_dir)
+        if cand.is_file() and cand.resolve() != exclude_state.resolve():
+            found.append(cand)
+    return found
+
+
+def _other_global_states(home: Path, exclude_state: Path) -> list[Path]:
+    found: list[Path] = []
+    for ag in ALL_AGENTS:
+        cand = state_file_for(ag, "global", home, None)
         if cand.is_file() and cand.resolve() != exclude_state.resolve():
             found.append(cand)
     return found
@@ -473,6 +485,38 @@ def uninstall_agent(
                         ["git", "-C", str(project_dir), "config", "--unset", "core.hooksPath"],
                         check=False,
                     )
+    elif mode == "global":
+        other_glob = _other_global_states(home, state_path)
+        if not other_glob:
+            gh_dir = home / ".githooks"
+            gh_hook = gh_dir / "pre-commit"
+            gh_harness = gh_dir / "harness"
+            if gh_hook.is_file() and "git_pre_commit.py" in gh_hook.read_text(encoding="utf-8", errors="ignore"):
+                if dry_run:
+                    print(f"[dry-run] eliminar {gh_hook}, {gh_harness} y limpiar core.hooksPath global")
+                else:
+                    gh_hook.unlink()
+                    print(f"[uninstall] Eliminado {gh_hook}")
+                    if gh_harness.is_dir():
+                        shutil.rmtree(gh_harness)
+                        print(f"[uninstall] Eliminado {gh_harness}")
+                    hp = subprocess.run(
+                        ["git", "config", "--global", "--get", "core.hooksPath"],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    if hp.returncode == 0 and Path(hp.stdout.strip()).expanduser().resolve() == gh_dir.resolve():
+                        subprocess.run(
+                            ["git", "config", "--global", "--unset", "core.hooksPath"],
+                            check=False,
+                        )
+            elif gh_harness.is_dir() and not gh_hook.exists():
+                if dry_run:
+                    print(f"[dry-run] eliminar {gh_harness}")
+                else:
+                    shutil.rmtree(gh_harness)
+                    print(f"[uninstall] Eliminado {gh_harness}")
 
     if state_path.is_file():
         if dry_run:

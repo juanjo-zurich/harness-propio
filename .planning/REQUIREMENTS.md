@@ -13,14 +13,15 @@
 
 ### Instalador, dependencias y agentes (`INST-*`)
 - [x] `INST-01`: `install.sh` idempotente con `--global`, `--project`, `--all`, `--profile core|full`, `--dry-run`, `--verify`, re-exec POSIX `sh`→`bash` y resolución de symlinks.
-- [x] `INST-02`: `scripts/install-deps.sh` gestiona `git`, `python3`, `node`/`npm`/`npx`, `sqlite3`, `jq`, Engram, CLI de Freebuff y extras de perfil `full` (`ffmpeg`, `yt-dlp`, `gh`).
-- [x] `INST-03`: `scripts/install-skills.sh` + `skills/manifest.json` instalan skills bundled (`gauntlet-loop`, `deep-research`), GSD (`get-shit-done-cc@latest`), catálogo por packs y `--from-local`.
-- [x] `INST-04`: `scripts/config_merge.py` realiza fusiones atómicas JSON/TOML/Markdown con respaldo `.bak.<timestamp>`.
+- [x] `INST-02`: `scripts/install-deps.sh` gestiona `git`, `python3`, `node`/`npm`/`npx`, `sqlite3`, `jq`, Engram (con fallback GitHub Releases verificado por SHA-256 en macOS/Linux), CLI de Freebuff y extras de perfil `full` (`ffmpeg`, `yt-dlp`, `gh`).
+- [x] `INST-03`: `scripts/install-skills.sh` + `skills/manifest.json` instalan skills bundled (`gauntlet-loop`, `deep-research`), GSD (`get-shit-done-cc@latest` + `--propagate-gsd` hacia los 6 agentes), catálogo externo `owner/repo` (`-g -y`) y `--from-local`.
+- [x] `INST-04`: `scripts/config_merge.py` realiza fusiones atómicas JSON/TOML/Markdown con respaldo `.bak.<timestamp>` (incluyendo `--with-optional-mcps <csv|all>`).
 - [x] `INST-05`: Adaptadores funcionales para Antigravity, Claude Code, Cursor, Codex, OpenCode y Freebuff (sin colisión entre `.agents/mcp_config.json` y `.agents/mcp.json`).
 - [x] `INST-06`: Plantillas seguras `mcp/mcp_config.template.json` y `.env.example` usando solo `${VARIABLE}`.
+- [x] `INST-07`: `--global-git-hooks` (activo en `--all` salvo `--no-git-hooks`) instala `~/.githooks/pre-commit` encadenando hooks locales y se limpia al desinstalar el último agente global.
 
 ### Calidad y documentación (`QUAL-*`)
-- [x] `QUAL-01`: `scripts/verify.sh` ejecuta `typecheck`, `lint` (`scripts/check_hygiene.py`) y `test` (31/31 OK).
+- [x] `QUAL-01`: `scripts/verify.sh` ejecuta `typecheck`, `lint` (`scripts/check_hygiene.py`) y `test` (46/46 OK).
 - [x] `QUAL-02`: `scripts/doctor.sh` diagnostica binarios y los 6 agentes con soporte `--json`.
 - [x] `QUAL-03`: Evaluación `/gauntlet-loop` contra `affaan-m/everything-claude-code` (3/3 piezas ganadas en Ronda 1) con `README.md`, `AGENTS.md`, `LICENSE` y `.gitignore`.
 - [x] `QUAL-04`: Regla de convivencia GSD + `/gauntlet-loop` (Opción B) documentada en `rules/gsd-auto.md` y sincronizada globalmente.

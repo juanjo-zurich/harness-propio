@@ -199,6 +199,126 @@ def merge_codex_toml(target: Path, engram_bin: str) -> None:
     print(f"[config] MCP 'engram' asegurado en {target}")
 
 
+def _format_toml_value(value: Any) -> str:
+    if isinstance(value, str):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    if isinstance(value, list):
+        return "[" + ", ".join(_format_toml_value(item) for item in value) + "]"
+    return f'"{value}"'
+
+
+def _extract_env_placeholders(servers: dict[str, dict[str, Any]]) -> list[str]:
+    found: set[str] = set()
+    for cfg in servers.values():
+        env = cfg.get("env")
+        if isinstance(env, dict):
+            for val in env.values():
+                if isinstance(val, str):
+                    for match in re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", val):
+                        found.add(match)
+    return sorted(found)
+
+
+def _merge_codex_named_block(existing: str, server_name: str, cfg: dict[str, Any]) -> tuple[str, bool]:
+    start_tag = f"# harness-propio:mcp-{server_name}:start"
+    end_tag = f"# harness-propio:mcp-{server_name}:end"
+    cmd = str(cfg.get("command", ""))
+    args = list(cfg.get("args", []))
+    env = cfg.get("env")
+    lines = [
+        start_tag,
+        f"[mcp_servers.{server_name}]",
+        f"command = {_format_toml_value(cmd)}",
+        f"args = {_format_toml_value(args)}",
+    ]
+    if isinstance(env, dict) and env:
+        lines.append(f"[mcp_servers.{server_name}.env]")
+        for k, v in env.items():
+            lines.append(f"{k} = {_format_toml_value(str(v))}")
+    lines.append(end_tag)
+    block = "\n".join(lines) + "\n"
+
+    pattern = re.compile(rf"{re.escape(start_tag)}.*?{re.escape(end_tag)}\n?", re.DOTALL)
+    if pattern.search(existing):
+        return pattern.sub(block, existing), True
+    if f"[mcp_servers.{server_name}]" in existing:
+        return existing, False
+    sep = "\n" if existing and not existing.endswith("\n\n") else ""
+    if existing and not existing.endswith("\n"):
+        sep = "\n\n"
+    return existing + sep + block, True
+
+
+def merge_optional_mcps(template_path: Path, names_raw: str, fmt: str, target: Path) -> None:
+    tpl = _load_json_dict(template_path)
+    optional = tpl.get("_optionalServers")
+    if not isinstance(optional, dict) or not optional:
+        raise SystemExit(f"Error: {template_path} no contiene '_optionalServers' válido.")
+
+    raw_list = [n.strip() for n in names_raw.split(",") if n.strip()]
+    if not raw_list:
+        return
+    if "all" in raw_list:
+        selected_names = list(optional.keys())
+    else:
+        unknown = [n for n in raw_list if n not in optional]
+        if unknown:
+            valid = ", ".join(sorted(optional.keys()))
+            raise SystemExit(
+                f"Error: MCP opcional desconocido ({', '.join(unknown)}). Válidos: {valid}, all"
+            )
+        selected_names = list(dict.fromkeys(raw_list))
+
+    selected: dict[str, dict[str, Any]] = {n: optional[n] for n in selected_names}
+
+    if fmt == "mcpServers":
+        data = _load_json_dict(target)
+        container = data.get("mcpServers")
+        if container is None:
+            container = {}
+            data["mcpServers"] = container
+        elif not isinstance(container, dict):
+            raise SystemExit(f"Error: 'mcpServers' en {target} no es un objeto JSON.")
+        for name, cfg in selected.items():
+            container[name] = cfg
+        _atomic_write(target, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    elif fmt == "opencode":
+        data = _load_json_dict(target)
+        container = data.get("mcp")
+        if container is None:
+            container = {}
+            data["mcp"] = container
+        elif not isinstance(container, dict):
+            raise SystemExit(f"Error: 'mcp' en {target} no es un objeto JSON.")
+        for name, cfg in selected.items():
+            oc_cfg: dict[str, Any] = {
+                "type": "local",
+                "command": [str(cfg.get("command", "")), *list(cfg.get("args", []))],
+                "enabled": True,
+            }
+            if isinstance(cfg.get("env"), dict) and cfg["env"]:
+                oc_cfg["environment"] = dict(cfg["env"])
+            container[name] = oc_cfg
+        _atomic_write(target, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    elif fmt == "codex":
+        existing = target.read_text(encoding="utf-8") if target.is_file() else ""
+        updated = existing
+        changed_any = False
+        for name, cfg in selected.items():
+            updated, changed = _merge_codex_named_block(updated, name, cfg)
+            changed_any = changed_any or changed
+        if changed_any:
+            _atomic_write(target, updated)
+    else:
+        raise SystemExit(f"Error: formato desconocido '{fmt}'.")
+
+    print(f"[config] MCPs opcionales ({', '.join(selected_names)}) asegurados en {target} ({fmt})")
+    env_vars = _extract_env_placeholders(selected)
+    if env_vars:
+        print(f"[config] Variables de entorno requeridas: {', '.join(env_vars)}")
+
+
 def merge_markdown_section(target: Path, source: Path) -> None:
     section_body = source.read_text(encoding="utf-8").strip()
     block = f"{MARKER_START}\n{section_body}\n{MARKER_END}\n"
@@ -243,6 +363,12 @@ def main() -> int:
     p_md.add_argument("--target", required=True)
     p_md.add_argument("--source", required=True)
 
+    p_opt = sub.add_parser("merge-optional-mcps")
+    p_opt.add_argument("--template", required=True)
+    p_opt.add_argument("--names", required=True)
+    p_opt.add_argument("--format", required=True, choices=("mcpServers", "opencode", "codex"))
+    p_opt.add_argument("--target", required=True)
+
     args = parser.parse_args()
     if args.cmd == "mcp-json":
         if args.opencode:
@@ -259,6 +385,8 @@ def main() -> int:
         merge_codex_toml(Path(args.target), args.command)
     elif args.cmd == "md-section":
         merge_markdown_section(Path(args.target), Path(args.source))
+    elif args.cmd == "merge-optional-mcps":
+        merge_optional_mcps(Path(args.template), args.names, args.format, Path(args.target))
     return 0
 
 

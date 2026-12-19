@@ -197,17 +197,24 @@ def main() -> int:
         if issue:
             errors.append(f"[frontmatter] {skill_md.relative_to(ROOT).as_posix()}: {issue}")
 
-    # 5. Cross-check skills/manifest.json bundled entries exist on disk
+    # 5. Cross-check skills/manifest.json bundled entries exist and skills-cli entries use owner/repo
     manifest_path = ROOT / "skills" / "manifest.json"
     if manifest_path.is_file():
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             skills = manifest.get("skills", []) if isinstance(manifest, dict) else []
             for entry in skills:
-                if isinstance(entry, dict) and entry.get("kind") == "bundled":
-                    src = entry.get("source", "")
+                if not isinstance(entry, dict):
+                    continue
+                kind = entry.get("kind")
+                src = str(entry.get("source", "")).strip()
+                if kind == "bundled":
                     if not src or not (ROOT / src / "SKILL.md").is_file():
                         errors.append(f"[manifest] skill bundled inexistente: {entry.get('id')} -> {src}")
+                elif kind == "skills-cli":
+                    parts = src.split("/")
+                    if len(parts) != 2 or not parts[0] or not parts[1] or any(ch.isspace() for ch in src):
+                        errors.append(f"[manifest] entrada skills-cli debe usar 'owner/repo': {entry.get('id')} -> {src}")
         except (OSError, json.JSONDecodeError):
             pass
 

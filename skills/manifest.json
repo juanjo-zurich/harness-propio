@@ -55,7 +55,8 @@
       "id": "find-skills",
       "pack": "core",
       "kind": "skills-cli",
-      "source": "vercel-labs/skills@find-skills",
+      "source": "vercel-labs/skills",
+      "skill": "find-skills",
       "license": "MIT",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
     },
@@ -63,7 +64,8 @@
       "id": "skill-creator",
       "pack": "core",
       "kind": "skills-cli",
-      "source": "anthropics/skills@skill-creator",
+      "source": "anthropics/skills",
+      "skill": "skill-creator",
       "license": "Apache-2.0",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
     },
@@ -71,7 +73,8 @@
       "id": "mcp-builder",
       "pack": "core",
       "kind": "skills-cli",
-      "source": "anthropics/skills@mcp-builder",
+      "source": "anthropics/skills",
+      "skill": "mcp-builder",
       "license": "Apache-2.0",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
     },
@@ -79,7 +82,8 @@
       "id": "design-taste-frontend",
       "pack": "core",
       "kind": "skills-cli",
-      "source": "design-taste-frontend",
+      "source": "Leonxlnx/taste-skill",
+      "skill": "design-taste-frontend",
       "license": "upstream",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
     },
@@ -87,23 +91,24 @@
       "id": "tailwind-design-system",
       "pack": "core",
       "kind": "skills-cli",
-      "source": "tailwind-design-system",
+      "source": "wshobson/agents",
+      "skill": "tailwind-design-system",
       "license": "upstream",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
     },
     {
       "id": "10k-websites",
       "pack": "web-creative",
-      "kind": "local-mirror",
-      "source": "10k-websites",
+      "kind": "skills-cli",
+      "source": "dutraroberto/10k-websites-skill",
       "license": "upstream",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
     },
     {
       "id": "scroll-world",
       "pack": "web-creative",
-      "kind": "local-mirror",
-      "source": "scroll-world",
+      "kind": "skills-cli",
+      "source": "oso95/scroll-world",
       "license": "upstream",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
     },
@@ -135,8 +140,8 @@
     {
       "id": "hyperframes-suite",
       "pack": "video-motion",
-      "kind": "local-mirror",
-      "source": "hyperframes",
+      "kind": "skills-cli",
+      "source": "heygen-com/hyperframes",
       "description": "hyperframes, hyperframes-cli, hyperframes-registry, media-use, reverse-any-video, style-sampling, watch.",
       "license": "upstream",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
@@ -153,8 +158,8 @@
     {
       "id": "n8n-suite",
       "pack": "automation",
-      "kind": "local-mirror",
-      "source": "n8n-skills",
+      "kind": "skills-cli",
+      "source": "czlonkowski/n8n-skills",
       "description": "12 skills de n8n (agents, code-javascript, code-nodes, credentials-and-security, debugging, error-handling, expression-syntax, mcp-tools-expert, node-configuration, validation-expert, workflow-lifecycle, workflow-patterns).",
       "license": "upstream",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
@@ -162,8 +167,8 @@
     {
       "id": "home-assistant-suite",
       "pack": "automation",
-      "kind": "local-mirror",
-      "source": "home-assistant",
+      "kind": "skills-cli",
+      "source": "homeassistant-ai/skills",
       "description": "home-assistant-best-practices, home-assistant-manager, home-assistant-automation, mcp-hass.",
       "license": "upstream",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
@@ -171,8 +176,8 @@
     {
       "id": "omni-suite",
       "pack": "automation",
-      "kind": "local-mirror",
-      "source": "omni-mcp",
+      "kind": "skills-cli",
+      "source": "cheaper-inference/OmniRoute",
       "description": "omni-mcp y omni-combos-routing.",
       "license": "upstream",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
@@ -180,8 +185,8 @@
     {
       "id": "reverse-engineer-anything",
       "pack": "security-re",
-      "kind": "local-mirror",
-      "source": "reverse-engineer-anything",
+      "kind": "skills-cli",
+      "source": "morluto/rea",
       "license": "upstream",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
     },
