@@ -25,7 +25,7 @@
 - [x] `QUAL-05`: Chequeo GSD `gsd-*` en `scripts/doctor.sh`, aviso en `install.sh` sin `--with-gsd` y checklist obligatorio al inicio de `AGENTS.md`.
 
 ## Milestone v1.1 (Pendiente)
-- [ ] `PUB-01`: Configurar remoto y subir el repositorio a GitHub (`main`).
+- [x] `PUB-01`: Configurar remoto y subir el repositorio a GitHub (`main` → `https://github.com/juanjo-zurich/harness-propio`).
 - [ ] `CI-01`: Añadir workflow de GitHub Actions que ejecute `bash scripts/verify.sh` en macOS y Linux.
 - [ ] `LIFE-01`: Añadir modo `--uninstall` / limpieza segura con restauración de respaldos `.bak.<timestamp>`.
 - [ ] `LIFE-02`: Añadir modo `--update` y comprobación de *drift* en `scripts/doctor.sh` (comparando checksums frente al repo).

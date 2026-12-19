@@ -2,9 +2,9 @@
 
 ## Estado actual
 - **Milestone activo**: `v1.1` (listo para planificar; `v1.0` completado)
-- **Último hito**: Phase 3 completada + refuerzo GSD (`HOOK-05`, `QUAL-05`)
+- **Último hito**: Repositorio público publicado en GitHub (`https://github.com/juanjo-zurich/harness-propio`) — `PUB-01` completado
 - **Verificación**: `bash scripts/verify.sh` → `PASSED` (33/33 tests, 0 secretos, 0 rutas personales)
-- **Siguiente acción**: Publicar en GitHub (`PUB-01`) o ejecutar `/gsd-plan-phase 4`
+- **Siguiente acción**: Implementar CI en GitHub Actions (`CI-01`) o ejecutar `/gsd-plan-phase 4`
 
 ## Decisiones clave
 - **D-01 (Hooks stdlib)**: Hooks escritos en Python 3.9+ librería estándar (cero `npm install`) para máxima portabilidad y velocidad.
@@ -23,6 +23,5 @@
 | Gauntlet-loop vs `everything-claude-code` | 3/3 piezas ganadas en Ronda 1 |
 
 ## Pendientes
-- Añadir remoto GitHub y hacer `git push -u origin main` (`PUB-01`).
 - Crear CI `.github/workflows/verify.yml` (`CI-01`).
 - Planificar Phases 5 y 6 (`--uninstall`, `--update`, E2E en entorno limpio).
