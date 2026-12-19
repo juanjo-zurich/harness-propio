@@ -1,5 +1,7 @@
 # harness-propio
 
+[![Verify](https://github.com/juanjo-zurich/harness-propio/actions/workflows/verify.yml/badge.svg)](https://github.com/juanjo-zurich/harness-propio/actions/workflows/verify.yml)
+
 Harness portátil, ligero y listo para GitHub que replica la configuración completa de Antigravity para **6 agentes de programación con IA**: **Antigravity**, **Claude Code**, **Cursor**, **Codex**, **OpenCode** y **Freebuff**.
 
 Incluye hooks deterministas de seguridad y verificación en Python estándar (cero dependencias externas), memoria persistente **Engram** (SQLite + FTS5 vía MCP), flujo **GSD** (*Get Shit Done*), catálogo completo de skills, plantillas MCP sin secretos, diagnóstico (`doctor.sh`), escáner de higiene y suite de pruebas automatizadas.

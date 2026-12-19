@@ -9,7 +9,7 @@
   - `README.md`, `AGENTS.md`, `LICENSE`, `.gitignore`, `scripts/check_hygiene.py`, `scripts/verify.sh`, Opción B en `rules/gsd-auto.md` y recordatorio condicional en `hooks/session_context.py`.
 
 ## Milestone v1.1 — Publicación, CI y ciclo de vida (Planificable)
-- [ ] **Phase 4: Publicación en GitHub y CI automatizada** (`PUB-01`, `CI-01`)
+- [x] **Phase 4: Publicación en GitHub y CI automatizada** (`PUB-01`, `CI-01`)
   - Configurar remoto `origin`, publicar `main`, crear `.github/workflows/verify.yml` (macOS + Linux).
 - [ ] **Phase 5: Ciclo de vida (`--uninstall`, `--update` y drift)** (`LIFE-01`, `LIFE-02`)
   - Implementar desinstalación limpia usando respaldos `.bak.<timestamp>`, actualización idempotente y detección de *drift* en `doctor.sh`.

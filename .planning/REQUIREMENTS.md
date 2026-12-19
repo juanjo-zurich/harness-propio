@@ -28,7 +28,7 @@
 
 ## Milestone v1.1 (Pendiente)
 - [x] `PUB-01`: Configurar remoto y subir el repositorio a GitHub (`main` → `https://github.com/juanjo-zurich/harness-propio`).
-- [ ] `CI-01`: Añadir workflow de GitHub Actions que ejecute `bash scripts/verify.sh` en macOS y Linux.
+- [x] `CI-01`: Añadir workflow de GitHub Actions que ejecute `bash scripts/verify.sh` en macOS y Linux.
 - [ ] `LIFE-01`: Añadir modo `--uninstall` / limpieza segura con restauración de respaldos `.bak.<timestamp>`.
 - [ ] `LIFE-02`: Añadir modo `--update` y comprobación de *drift* en `scripts/doctor.sh` (comparando checksums frente al repo).
 - [ ] `E2E-01`: Validación E2E en máquina/contenedor limpio con Freebuff, Claude Code y Codex reales (incluyendo `engram` MCP y GSD).

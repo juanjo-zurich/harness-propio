@@ -226,6 +226,13 @@ class TestInstallerAndAdapters(unittest.TestCase):
             gsd2 = next(c for c in checks2 if c["category"] == "freebuff" and c["name"] == "gsd")
             self.assertEqual(gsd2["status"], "ok")
 
+    def test_github_actions_ci_workflow_valid(self) -> None:
+        wf = ROOT_DIR / ".github" / "workflows" / "verify.yml"
+        self.assertTrue(wf.is_file(), f"Missing CI workflow: {wf}")
+        text = wf.read_text(encoding="utf-8")
+        for token in ("contents: read", "ubuntu-latest", "macos-latest", "bash scripts/verify.sh"):
+            self.assertIn(token, text)
+
     def test_repo_hygiene_passes(self) -> None:
         proc = subprocess.run([sys.executable, str(HYGIENE_PY)], capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
