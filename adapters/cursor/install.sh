@@ -69,3 +69,20 @@ if [[ "${WITH_MCP}" -eq 1 ]]; then
     --command "${ENGRAM_BIN}" \
     --args mcp
 fi
+
+if [[ "${DRY_RUN}" -eq 0 ]]; then
+  STATE_ITEMS=(--item "adapters/cursor/hook_bridge.py=${TARGET_DIR}/hooks/hook_bridge.py")
+  for f in pre_tool_guard.py session_context.py stop_verify_gate.py git_pre_commit.py verify.template.sh; do
+    STATE_ITEMS+=(--item "hooks/${f}=${TARGET_DIR}/hooks/${f}")
+  done
+  for mdc in "${TARGET_DIR}/rules/"*.mdc; do
+    if [[ -f "${mdc}" ]]; then
+      mname="$(basename "${mdc}")"
+      STATE_ITEMS+=(--item "generated:rules/${mname}=${mdc}")
+    fi
+  done
+  python3 "${REPO_ROOT}/scripts/lifecycle.py" record-state \
+    --repo "${REPO_ROOT}" --agent cursor --mode "${MODE}" \
+    --state-file "${TARGET_DIR}/.harness-propio-state.cursor.json" \
+    "${STATE_ITEMS[@]}"
+fi

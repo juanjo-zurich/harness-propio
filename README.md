@@ -55,6 +55,13 @@ bash install.sh --agent all --from-local ~/.agents/skills
 
 # Solo un pack concreto de skills (p. ej. web-creative o automation)
 bash install.sh --agent claude --pack core,web-creative
+
+# Actualizar todos los agentes ya instalados (hooks, reglas, plugins y checksums; offline-safe)
+bash install.sh --update
+
+# Desinstalar limpiamente (solo archivos/bloques de harness-propio) y restaurar respaldos
+bash install.sh --uninstall --agent all --dry-run
+bash install.sh --uninstall --agent claude --restore-backup
 ```
 
 ## Compatibilidad por agente

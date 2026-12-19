@@ -226,6 +226,118 @@ class TestInstallerAndAdapters(unittest.TestCase):
             gsd2 = next(c for c in checks2 if c["category"] == "freebuff" and c["name"] == "gsd")
             self.assertEqual(gsd2["status"], "ok")
 
+    def test_drift_detection_and_update_restores_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp)
+            r = self._run_install(["--agent", "freebuff", "--global", "--no-skills", "--with-mcp"], fake_home)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+            env = os.environ.copy()
+            env["HOME"] = str(fake_home)
+            doc_ok = subprocess.run(
+                ["bash", str(DOCTOR_SH), "--agent", "freebuff", "--json"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(doc_ok.returncode, 0, doc_ok.stdout + doc_ok.stderr)
+            drift_ok = next(
+                c for c in json.loads(doc_ok.stdout)["checks"]
+                if c["category"] == "freebuff" and c["name"] == "drift"
+            )
+            self.assertEqual(drift_ok["status"], "ok")
+
+            # Tamper with an installed managed file -> doctor reports drift warning
+            hook_file = fake_home / ".agents" / "hooks" / "pre_tool_guard.py"
+            hook_file.write_text("# modified locally\n", encoding="utf-8")
+            doc_drift = subprocess.run(
+                ["bash", str(DOCTOR_SH), "--agent", "freebuff", "--json"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            drift_warn = next(
+                c for c in json.loads(doc_drift.stdout)["checks"]
+                if c["category"] == "freebuff" and c["name"] == "drift"
+            )
+            self.assertEqual(drift_warn["status"], "warning")
+            self.assertIn("modified=1", drift_warn["detail"])
+
+            # --update detects installed freebuff automatically and restores clean state
+            upd = self._run_install(["--update"], fake_home)
+            self.assertEqual(upd.returncode, 0, upd.stdout + upd.stderr)
+            doc_fixed = subprocess.run(
+                ["bash", str(DOCTOR_SH), "--agent", "freebuff", "--json"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            drift_fixed = next(
+                c for c in json.loads(doc_fixed.stdout)["checks"]
+                if c["category"] == "freebuff" and c["name"] == "drift"
+            )
+            self.assertEqual(drift_fixed["status"], "ok")
+
+    def test_uninstall_preserves_user_files_and_restores_backups(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp)
+            claude_dir = fake_home / ".claude"
+            claude_dir.mkdir(parents=True)
+            orig_settings = json.dumps({"theme": "solarized", "customKey": True}) + "\n"
+            (claude_dir / "settings.json").write_text(orig_settings, encoding="utf-8")
+            (claude_dir / "CLAUDE.md").write_text("# Mis notas personales\n", encoding="utf-8")
+            (claude_dir / "user_rule.md").write_text("# No borrar\n", encoding="utf-8")
+
+            r = self._run_install(["--agent", "claude", "--global", "--no-skills", "--with-mcp"], fake_home)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+            # Dry-run uninstall leaves everything untouched
+            dry = self._run_install(["--uninstall", "--agent", "claude", "--global", "--dry-run"], fake_home)
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertIn("[dry-run]", dry.stdout)
+            self.assertTrue((claude_dir / "hooks" / "hook_bridge.py").is_file())
+
+            # Real uninstall with --restore-backup removes managed files and restores settings.json
+            un = self._run_install(["--uninstall", "--agent", "claude", "--global", "--restore-backup"], fake_home)
+            self.assertEqual(un.returncode, 0, un.stdout + un.stderr)
+            self.assertFalse((claude_dir / "hooks" / "hook_bridge.py").exists())
+            self.assertFalse((claude_dir / ".harness-propio-state.claude.json").exists())
+            self.assertTrue((claude_dir / "user_rule.md").is_file())
+            claude_md = (claude_dir / "CLAUDE.md").read_text(encoding="utf-8")
+            self.assertIn("Mis notas personales", claude_md)
+            self.assertNotIn("harness-propio:start", claude_md)
+            self.assertEqual((claude_dir / "settings.json").read_text(encoding="utf-8"), orig_settings)
+
+    def test_project_uninstall_isolates_freebuff_and_antigravity_and_cleans_githooks(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as proj_tmp:
+            fake_home = Path(home_tmp)
+            proj = Path(proj_tmp)
+            subprocess.run(["git", "init", "-b", "main"], cwd=proj, check=True, capture_output=True)
+
+            r = self._run_install(
+                ["--agent", "antigravity", "--project", str(proj), "--no-skills", "--with-mcp"],
+                fake_home,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            r2 = self._run_install(
+                ["--agent", "freebuff", "--project", str(proj), "--no-skills", "--with-mcp"],
+                fake_home,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+
+            # Removing only freebuff must keep shared .agents/hooks/* and .githooks/pre-commit alive for antigravity
+            un_fb = self._run_install(["--uninstall", "--agent", "freebuff", "--project", str(proj)], fake_home)
+            self.assertEqual(un_fb.returncode, 0, un_fb.stdout + un_fb.stderr)
+            self.assertFalse((proj / ".agents" / ".harness-propio-state.freebuff.json").exists())
+            self.assertTrue((proj / ".agents" / ".harness-propio-state.antigravity.json").is_file())
+            self.assertTrue((proj / ".agents" / "hooks" / "pre_tool_guard.py").is_file())
+            self.assertTrue((proj / ".githooks" / "pre-commit").is_file())
+
+            # Removing antigravity (the last agent) removes shared hooks and .githooks/pre-commit
+            un_ag = self._run_install(["--uninstall", "--agent", "antigravity", "--project", str(proj)], fake_home)
+            self.assertEqual(un_ag.returncode, 0, un_ag.stdout + un_ag.stderr)
+            self.assertFalse((proj / ".agents" / "hooks" / "pre_tool_guard.py").exists())
+            self.assertFalse((proj / ".githooks" / "pre-commit").exists())
+            hp = subprocess.run(
+                ["git", "-C", str(proj), "config", "--get", "core.hooksPath"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(hp.returncode, 0)
+
     def test_github_actions_ci_workflow_valid(self) -> None:
         wf = ROOT_DIR / ".github" / "workflows" / "verify.yml"
         self.assertTrue(wf.is_file(), f"Missing CI workflow: {wf}")

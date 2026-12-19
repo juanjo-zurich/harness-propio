@@ -25,8 +25,11 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${SCRIPT_PATH}")" && pwd)"
 
 AGENT="antigravity"
+EXPLICIT_AGENT=0
 MODE="global"
 PROJECT_DIR=""
+ACTION="install"
+RESTORE_BACKUP=0
 WITH_DEPS=0
 WITH_GSD=1
 EXPLICIT_GSD=0
@@ -48,6 +51,9 @@ Opciones:
   --global              Instalación global en el directorio de usuario (por defecto)
   --project <ruta>      Instalación por proyecto dentro de <ruta>
   --all                 Atajo: --agent all --with-deps --with-gsd --with-skills --with-mcp
+  --update              Actualiza los agentes ya instalados (hooks, reglas, plugins y estado; offline-safe)
+  --uninstall           Desinstala únicamente archivos/bloques gestionados por harness-propio
+  --restore-backup      Con --uninstall, restaura los respaldos .bak.<timestamp> más recientes
   --with-deps           Comprueba e instala dependencias (git, python3, node, sqlite3, jq, Engram, etc.)
   --with-gsd            Ejecuta el instalador de GSD (npx --yes get-shit-done-cc@latest) [defecto]
   --no-gsd              Omite la instalación de GSD
@@ -68,7 +74,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --agent) AGENT="${2:-}"; shift 2 ;;
+    --agent) AGENT="${2:-}"; EXPLICIT_AGENT=1; shift 2 ;;
     --global) MODE="global"; PROJECT_DIR=""; shift ;;
     --project)
       if [[ $# -lt 2 || -z "${2:-}" ]]; then
@@ -81,10 +87,25 @@ while [[ $# -gt 0 ]]; do
       ;;
     --all)
       AGENT="all"
+      EXPLICIT_AGENT=1
       WITH_DEPS=1
       WITH_GSD=1
+      EXPLICIT_GSD=1
       WITH_SKILLS=1
       WITH_MCP=1
+      shift
+      ;;
+    --update)
+      ACTION="update"
+      if [[ "${EXPLICIT_GSD}" -eq 0 ]]; then WITH_GSD=0; fi
+      shift
+      ;;
+    --uninstall)
+      ACTION="uninstall"
+      shift
+      ;;
+    --restore-backup)
+      RESTORE_BACKUP=1
       shift
       ;;
     --with-deps) WITH_DEPS=1; shift ;;
@@ -138,6 +159,33 @@ if [[ "${MODE}" == "project" ]]; then
   fi
 elif [[ "${WITH_GIT_HOOKS}" -eq -1 ]]; then
   WITH_GIT_HOOKS=0
+fi
+
+if [[ "${ACTION}" == "update" && "${EXPLICIT_AGENT}" -eq 0 ]]; then
+  LS_ARGS=(list-installed --mode "${MODE}" --home "${HOME}")
+  [[ "${MODE}" == "project" ]] && LS_ARGS+=(--project-dir "${PROJECT_DIR}")
+  DETECTED="$(python3 "${SCRIPT_DIR}/scripts/lifecycle.py" "${LS_ARGS[@]}")"
+  if [[ -z "${DETECTED}" ]]; then
+    echo "[update] No se encontraron agentes instalados previamente en modo ${MODE}."
+    exit 0
+  fi
+  read -r -a AGENTS <<< "${DETECTED}"
+fi
+
+if [[ "${ACTION}" == "uninstall" ]]; then
+  for ag in "${AGENTS[@]}"; do
+    UN_ARGS=(uninstall --agent "${ag}" --mode "${MODE}" --home "${HOME}")
+    [[ "${MODE}" == "project" ]] && UN_ARGS+=(--project-dir "${PROJECT_DIR}")
+    [[ "${RESTORE_BACKUP}" -eq 1 ]] && UN_ARGS+=(--restore-backup)
+    [[ "${DRY_RUN}" -eq 1 ]] && UN_ARGS+=(--dry-run)
+    python3 "${SCRIPT_DIR}/scripts/lifecycle.py" "${UN_ARGS[@]}"
+  done
+  exit 0
+fi
+
+if [[ "${ACTION}" == "update" && "${PACK}" == "" ]]; then
+  # Offline-safe update: refresh adapters, hooks, rules, bundled skills, and state checksums.
+  PACK="none"
 fi
 
 # Detect Engram binary portably

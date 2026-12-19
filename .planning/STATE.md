@@ -2,9 +2,9 @@
 
 ## Estado actual
 - **Milestone activo**: `v1.1` (listo para planificar; `v1.0` completado)
-- **Último hito**: Phase 4 completada (`PUB-01`, `CI-01` — matriz Linux + macOS en GitHub Actions)
-- **Verificación**: `bash scripts/verify.sh` → `PASSED` (39/39 tests, 0 secretos, 0 rutas personales)
-- **Siguiente acción**: Ejecutar `/gsd-plan-phase 5` (`--uninstall`, `--update` y detección de *drift* en `doctor.sh`)
+- **Último hito**: Phase 5 completada (`LIFE-01`, `LIFE-02` — `--uninstall`, `--update` y *drift* por SHA-256 en `doctor.sh`)
+- **Verificación**: `bash scripts/verify.sh` → `PASSED` (42/42 tests, 0 secretos, 0 rutas personales)
+- **Siguiente acción**: Ejecutar `/gsd-plan-phase 6` (validación E2E real multi-SO y revisión de catálogo)
 
 ## Decisiones clave
 - **D-01 (Hooks stdlib)**: Hooks escritos en Python 3.9+ librería estándar (cero `npm install`) para máxima portabilidad y velocidad.
@@ -17,10 +17,9 @@
 | Métrica | Valor |
 |---|---|
 | Agentes soportados | 6 (`antigravity`, `claude`, `cursor`, `codex`, `opencode`, `freebuff`) |
-| Tests automatizados | 39/39 OK (`test_hooks.py` + `test_installer.py`) |
+| Tests automatizados | 42/42 OK (`test_hooks.py` + `test_installer.py`) |
 | Global hooks tests | 26 OK (1 skipped) |
 | Gauntlet-loop vs `everything-claude-code` | 3/3 piezas ganadas en Ronda 1 |
 
 ## Pendientes
-- Planificar e implementar Phase 5 (`--uninstall`, `--update` y detección de *drift* en `doctor.sh`).
-- Planificar e implementar Phase 6 (validación E2E real multi-SO y revisión de catálogo).
+- Planificar e implementar Phase 6 (validación E2E real multi-SO y revisión de catálogo `skills/manifest.json`).

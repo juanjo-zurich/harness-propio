@@ -50,3 +50,14 @@ if [[ "${WITH_MCP}" -eq 1 ]]; then
     --args mcp \
     --opencode
 fi
+
+if [[ "${DRY_RUN}" -eq 0 ]]; then
+  STATE_ITEMS=(--item "adapters/opencode/harness-plugin.js=${OC_DATA_DIR}/plugins/harness-propio.js")
+  for f in pre_tool_guard.py session_context.py stop_verify_gate.py git_pre_commit.py verify.template.sh; do
+    STATE_ITEMS+=(--item "hooks/${f}=${OC_DATA_DIR}/hooks/${f}")
+  done
+  python3 "${REPO_ROOT}/scripts/lifecycle.py" record-state \
+    --repo "${REPO_ROOT}" --agent opencode --mode "${MODE}" \
+    --state-file "${OC_DATA_DIR}/.harness-propio-state.opencode.json" \
+    "${STATE_ITEMS[@]}"
+fi

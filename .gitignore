@@ -32,6 +32,7 @@ mcp_config.json
 .gauntlet/
 .verify_last_run
 .git/.verify_last_run
+.harness-propio-state.*.json
 .tmp/
 tmp/
 

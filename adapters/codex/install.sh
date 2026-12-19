@@ -47,3 +47,14 @@ if [[ "${WITH_MCP}" -eq 1 ]]; then
     --target "${CODEX_DIR}/config.toml" \
     --command "${ENGRAM_BIN}"
 fi
+
+if [[ "${DRY_RUN}" -eq 0 ]]; then
+  STATE_ITEMS=(--item "adapters/claude-code/hook_bridge.py=${CODEX_DIR}/hooks/hook_bridge.py")
+  for f in pre_tool_guard.py session_context.py stop_verify_gate.py git_pre_commit.py verify.template.sh; do
+    STATE_ITEMS+=(--item "hooks/${f}=${CODEX_DIR}/hooks/${f}")
+  done
+  python3 "${REPO_ROOT}/scripts/lifecycle.py" record-state \
+    --repo "${REPO_ROOT}" --agent codex --mode "${MODE}" \
+    --state-file "${CODEX_DIR}/.harness-propio-state.codex.json" \
+    "${STATE_ITEMS[@]}"
+fi

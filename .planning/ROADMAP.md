@@ -11,7 +11,7 @@
 ## Milestone v1.1 — Publicación, CI y ciclo de vida (Planificable)
 - [x] **Phase 4: Publicación en GitHub y CI automatizada** (`PUB-01`, `CI-01`)
   - Configurar remoto `origin`, publicar `main`, crear `.github/workflows/verify.yml` (macOS + Linux).
-- [ ] **Phase 5: Ciclo de vida (`--uninstall`, `--update` y drift)** (`LIFE-01`, `LIFE-02`)
+- [x] **Phase 5: Ciclo de vida (`--uninstall`, `--update` y drift)** (`LIFE-01`, `LIFE-02`)
   - Implementar desinstalación limpia usando respaldos `.bak.<timestamp>`, actualización idempotente y detección de *drift* en `doctor.sh`.
 - [ ] **Phase 6: Pruebas E2E multi-SO y mantenimiento de catálogo** (`E2E-01`)
   - Verificar instalación real con Freebuff, Claude Code y Codex en entorno limpio y revisar entradas de `skills/manifest.json`.

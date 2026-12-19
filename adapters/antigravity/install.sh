@@ -76,3 +76,20 @@ if [[ "${WITH_MCP}" -eq 1 ]]; then
     --command "${ENGRAM_BIN}" \
     --args mcp
 fi
+
+if [[ "${DRY_RUN}" -eq 0 ]]; then
+  STATE_ITEMS=()
+  for f in pre_tool_guard.py session_context.py stop_verify_gate.py git_pre_commit.py verify.template.sh; do
+    STATE_ITEMS+=(--item "hooks/${f}=${TARGET_DIR}/hooks/${f}")
+  done
+  for rule in "${REPO_ROOT}/rules/"*.md; do
+    if [[ -f "${rule}" ]]; then
+      rname="$(basename "${rule}")"
+      STATE_ITEMS+=(--item "rules/${rname}=${TARGET_DIR}/rules/${rname}")
+    fi
+  done
+  python3 "${REPO_ROOT}/scripts/lifecycle.py" record-state \
+    --repo "${REPO_ROOT}" --agent antigravity --mode "${MODE}" \
+    --state-file "${TARGET_DIR}/.harness-propio-state.antigravity.json" \
+    "${STATE_ITEMS[@]}"
+fi

@@ -4,6 +4,9 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
 AGENT="all"
 PROJECT_DIR=""
 AS_JSON=0
@@ -24,17 +27,23 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-AGENT="${AGENT}" PROJECT_DIR="${PROJECT_DIR}" AS_JSON="${AS_JSON}" python3 - <<'PY'
+REPO_ROOT="${REPO_ROOT}" AGENT="${AGENT}" PROJECT_DIR="${PROJECT_DIR}" AS_JSON="${AS_JSON}" python3 - <<'PY'
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
+
+repo_root = Path(os.environ["REPO_ROOT"]).resolve()
+sys.path.insert(0, str(repo_root / "scripts"))
+import lifecycle  # noqa: E402
 
 agent_arg = os.environ["AGENT"].strip().lower()
 project_raw = os.environ["PROJECT_DIR"].strip()
 as_json = os.environ["AS_JSON"] == "1"
 home = Path.home()
 proj = Path(project_raw).resolve() if project_raw else None
+mode = "project" if proj else "global"
 
 ALL_AGENTS = ("antigravity", "claude", "cursor", "codex", "opencode", "freebuff")
 if agent_arg == "all":
@@ -156,6 +165,19 @@ for ag in targets:
         add_check("freebuff", "mcp.json", "ok" if valid_json(mcp_json) else "missing", str(mcp_json))
         add_check("freebuff", "skills", "ok" if skills_dir.is_dir() else "missing", str(skills_dir))
         check_gsd_for_agent("freebuff", skills_dir)
+
+    state_path = lifecycle.state_file_for(ag, mode, home, proj)
+    if state_path.is_file():
+        drift = lifecycle.check_drift(repo_root, state_path)
+        if drift["status"] == "ok":
+            add_check(ag, "drift", "ok", f"sin drift ({drift['checked']} archivos sincronizados)")
+        else:
+            add_check(
+                ag,
+                "drift",
+                "warning",
+                f"drift detectado (modified={len(drift['modified'])}, outdated={len(drift['outdated'])}, missing={len(drift['missing'])}); ejecuta: bash install.sh --update --agent {ag}",
+            )
 
 if proj and (proj / ".git").is_dir():
     hook_file = proj / ".githooks" / "pre-commit"

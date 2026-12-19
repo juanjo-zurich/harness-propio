@@ -46,6 +46,7 @@ EXECUTABLE_GLOBS = (
     "install.sh",
     "scripts/*.sh",
     "scripts/check_hygiene.py",
+    "scripts/lifecycle.py",
     "hooks/*.py",
     "hooks/verify.template.sh",
     "adapters/*/install.sh",

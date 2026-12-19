@@ -8,7 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}"
 
-CMD_TYPECHECK='python3 -m py_compile hooks/*.py adapters/*/*.py skills/bundled/gauntlet-loop/scripts/blind_pair.py scripts/check_hygiene.py tests/*.py && bash -n install.sh scripts/*.sh hooks/verify.template.sh adapters/*/install.sh && (command -v node >/dev/null 2>&1 && node --check adapters/opencode/harness-plugin.js || true)'
+CMD_TYPECHECK='python3 -m py_compile hooks/*.py adapters/*/*.py skills/bundled/gauntlet-loop/scripts/blind_pair.py scripts/*.py tests/*.py && bash -n install.sh scripts/*.sh hooks/verify.template.sh adapters/*/install.sh && (command -v node >/dev/null 2>&1 && node --check adapters/opencode/harness-plugin.js || true)'
 CMD_LINT='python3 scripts/check_hygiene.py'
 CMD_TEST='python3 -m unittest discover -s tests -v'
 
