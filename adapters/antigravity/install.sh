@@ -22,7 +22,7 @@ run_cmd() {
 echo "[antigravity] Destino: ${TARGET_DIR} (modo=${MODE})"
 run_cmd mkdir -p "${TARGET_DIR}/hooks" "${TARGET_DIR}/rules" "${TARGET_DIR}/skills"
 
-for f in pre_tool_guard.py session_context.py stop_verify_gate.py verify.template.sh; do
+for f in pre_tool_guard.py session_context.py stop_verify_gate.py git_pre_commit.py verify.template.sh; do
   run_cmd cp "${REPO_ROOT}/hooks/${f}" "${TARGET_DIR}/hooks/${f}"
 done
 if [[ "${DRY_RUN}" -eq 0 ]]; then

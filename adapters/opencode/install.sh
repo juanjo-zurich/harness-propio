@@ -13,11 +13,13 @@ if [[ "${MODE}" == "project" ]]; then
   OC_DIR="${PROJECT_DIR%/}"
   AGENTS_MD="${PROJECT_DIR%/}/AGENTS.md"
   OC_JSON="${PROJECT_DIR%/}/opencode.json"
+  OC_DATA_DIR="${PROJECT_DIR%/}/.opencode"
   SKILLS_DIR="${PROJECT_DIR%/}/.opencode/skills"
 else
   OC_DIR="${HOME}/.config/opencode"
   AGENTS_MD="${HOME}/.config/opencode/AGENTS.md"
   OC_JSON="${HOME}/.config/opencode/opencode.json"
+  OC_DATA_DIR="${HOME}/.config/opencode"
   SKILLS_DIR="${HOME}/.config/opencode/skills"
 fi
 
@@ -26,7 +28,15 @@ run_cmd() {
 }
 
 echo "[opencode] Destino: ${OC_DIR} (modo=${MODE})"
-run_cmd mkdir -p "${OC_DIR}" "${SKILLS_DIR}"
+run_cmd mkdir -p "${OC_DIR}" "${OC_DATA_DIR}/hooks" "${OC_DATA_DIR}/plugins" "${SKILLS_DIR}"
+
+for f in pre_tool_guard.py session_context.py stop_verify_gate.py git_pre_commit.py verify.template.sh; do
+  run_cmd cp "${REPO_ROOT}/hooks/${f}" "${OC_DATA_DIR}/hooks/${f}"
+done
+run_cmd cp "${REPO_ROOT}/adapters/opencode/harness-plugin.js" "${OC_DATA_DIR}/plugins/harness-propio.js"
+if [[ "${DRY_RUN}" -eq 0 ]]; then
+  chmod +x "${OC_DATA_DIR}/hooks/"*.py "${OC_DATA_DIR}/hooks/verify.template.sh"
+fi
 
 run_cmd python3 "${REPO_ROOT}/scripts/config_merge.py" md-section \
   --target "${AGENTS_MD}" \

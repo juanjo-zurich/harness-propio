@@ -44,6 +44,17 @@ WRITE_TOOL_NAMES = frozenset({
     "multi_replace_file_content",
 })
 DOC_BASENAMES = frozenset({"license", "license.md", "license.txt", ".gitignore"})
+GAUNTLET_MARKERS = ("blind_pair.py", "gauntlet-loop")
+
+
+def get_gsd_min_files() -> int:
+    """Returns min distinct edited code files to trigger GSD hint without .planning/ (0 disables)."""
+    raw = os.environ.get("HARNESS_GSD_MIN_FILES", "4").strip()
+    try:
+        val = int(raw)
+        return val if val >= 0 else 4
+    except ValueError:
+        return 4
 
 
 def hooks_disabled() -> bool:
@@ -445,6 +456,10 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
         "turn_code_edit_idx": -1,
         "last_gsd_state_idx": -1,
         "turn_gsd_state_idx": -1,
+        "turn_code_files": set(),
+        "all_code_files": set(),
+        "is_gauntlet_turn": False,
+        "is_gauntlet_session": False,
         "last_verify_idx": -1,
         "turn_verify_idx": -1,
         "last_verify_failed": False,
@@ -475,9 +490,15 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
                     state["turn_edit_idx"] = -1
                     state["turn_code_edit_idx"] = -1
                     state["turn_gsd_state_idx"] = -1
+                    state["turn_code_files"] = set()
+                    state["is_gauntlet_turn"] = False
                     state["turn_verify_idx"] = -1
                     state["turn_auto_verify_idx"] = -1
                     state["turn_engram_save_idx"] = -1
+                    content_str = str(entry.get("content") or "").lower()
+                    if any(m in content_str for m in GAUNTLET_MARKERS):
+                        state["is_gauntlet_turn"] = True
+                        state["is_gauntlet_session"] = True
                     continue
                 for name, args, has_error in _iter_transcript_tool_calls(entry):
                     seq += 1
@@ -491,6 +512,10 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
                         elif not write_path or not _is_pure_doc_or_planning(write_path):
                             state["last_code_edit_idx"] = seq
                             state["turn_code_edit_idx"] = seq
+                            if write_path:
+                                norm_path = write_path.replace("\\", "/")
+                                state["turn_code_files"].add(norm_path)
+                                state["all_code_files"].add(norm_path)
                     elif _is_engram_save_call(name, args):
                         if not has_error:
                             state["last_engram_save_idx"] = seq
@@ -509,6 +534,9 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
                         if not has_error and AUTO_VERIFY_CMD_RE.search(cmd):
                             state["last_auto_verify_idx"] = seq
                             state["turn_auto_verify_idx"] = seq
+                        if any(m in cmd.lower() for m in GAUNTLET_MARKERS):
+                            state["is_gauntlet_turn"] = True
+                            state["is_gauntlet_session"] = True
                         if not has_error and ENGRAM_CLI_SAVE_RE.search(cmd):
                             state["last_engram_save_idx"] = seq
                             state["turn_engram_save_idx"] = seq
@@ -618,8 +646,10 @@ def evaluate_stop(payload: dict[str, Any]) -> dict[str, str]:
                 "servidor MCP `engram`) con los cambios, decisiones o bugs resueltos (sin secretos)."
             )
 
-    # 3. GSD STATE.md update gate (only when .planning/STATE.md exists AND code edits occurred).
+    # 3. GSD gate: enforce STATE.md update when .planning/STATE.md exists,
+    #    or prompt GSD activation when editing >= HARNESS_GSD_MIN_FILES without .planning/.
     gsd_state_rel = find_gsd_state_file(repo_root) if repo_root else None
+    has_planning_dir = bool(repo_root and os.path.isdir(os.path.join(repo_root, ".planning")))
     if repo_root and gsd_state_rel:
         if activity["exists"]:
             if activity["has_user_turns"]:
@@ -636,6 +666,26 @@ def evaluate_stop(payload: dict[str, Any]) -> dict[str, str]:
                 "Este repositorio usa GSD (`.planning/STATE.md`) y has editado código: "
                 "actualiza `.planning/STATE.md` (estado, hito o pendientes) antes de cerrar."
             )
+    elif repo_root and not has_planning_dir:
+        min_files = get_gsd_min_files()
+        is_gauntlet = (
+            activity["is_gauntlet_turn"]
+            if (activity["exists"] and activity["has_user_turns"])
+            else activity["is_gauntlet_session"]
+        )
+        if min_files > 0 and not is_gauntlet:
+            if activity["exists"] and activity["has_user_turns"]:
+                edited_count = len(activity["turn_code_files"])
+            elif activity["exists"]:
+                edited_count = len(activity["all_code_files"])
+            else:
+                edited_count = len(_list_modified_code_files(repo_root))
+            if edited_count >= min_files:
+                reasons.append(
+                    f"Has editado {edited_count} archivos de código en un repositorio sin `.planning/`: "
+                    "activa GSD (`gsd-new-project` o `gsd-map-codebase`) antes de continuar, o confirma "
+                    "con el usuario si prefieres omitirlo (o usa `HARNESS_GSD_MIN_FILES=0`)."
+                )
 
     if not reasons:
         return {"decision": "allow"}

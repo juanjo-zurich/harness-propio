@@ -28,8 +28,10 @@ AGENT="antigravity"
 MODE="global"
 PROJECT_DIR=""
 WITH_DEPS=0
-WITH_GSD=0
+WITH_GSD=1
+EXPLICIT_GSD=0
 WITH_SKILLS=1
+WITH_GIT_HOOKS=-1
 PROFILE="core"
 PACK=""
 WITH_MCP=1
@@ -47,7 +49,10 @@ Opciones:
   --project <ruta>      Instalación por proyecto dentro de <ruta>
   --all                 Atajo: --agent all --with-deps --with-gsd --with-skills --with-mcp
   --with-deps           Comprueba e instala dependencias (git, python3, node, sqlite3, jq, Engram, etc.)
-  --with-gsd            Ejecuta el instalador de GSD (npx --yes get-shit-done-cc@latest)
+  --with-gsd            Ejecuta el instalador de GSD (npx --yes get-shit-done-cc@latest) [defecto]
+  --no-gsd              Omite la instalación de GSD
+  --with-git-hooks      Instala .githooks/pre-commit (secretos + GSD) en proyectos Git [defecto en --project]
+  --no-git-hooks        Omite la instalación de .githooks/pre-commit
   --with-skills         Instala skills bundled y catálogo externo (activado por defecto)
   --no-skills           Omite la instalación de skills externas (mantiene hooks y reglas)
   --profile <p>         Perfil de dependencias/skills: core | full (def: core)
@@ -83,9 +88,16 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --with-deps) WITH_DEPS=1; shift ;;
-    --with-gsd) WITH_GSD=1; shift ;;
+    --with-gsd) WITH_GSD=1; EXPLICIT_GSD=1; shift ;;
+    --no-gsd) WITH_GSD=0; EXPLICIT_GSD=1; shift ;;
+    --with-git-hooks) WITH_GIT_HOOKS=1; shift ;;
+    --no-git-hooks) WITH_GIT_HOOKS=0; shift ;;
     --with-skills) WITH_SKILLS=1; shift ;;
-    --no-skills) WITH_SKILLS=0; shift ;;
+    --no-skills)
+      WITH_SKILLS=0
+      if [[ "${EXPLICIT_GSD}" -eq 0 ]]; then WITH_GSD=0; fi
+      shift
+      ;;
     --profile) PROFILE="${2:-core}"; shift 2 ;;
     --pack) PACK="${2:-}"; shift 2 ;;
     --from-local) FROM_LOCAL="${2:-}"; shift 2 ;;
@@ -119,10 +131,13 @@ else
 fi
 
 if [[ "${MODE}" == "project" ]]; then
+  if [[ "${WITH_GIT_HOOKS}" -eq -1 ]]; then WITH_GIT_HOOKS=1; fi
   mkdir -p "${PROJECT_DIR}" || true
   if [[ -d "${PROJECT_DIR}" ]]; then
     PROJECT_DIR="$(cd "${PROJECT_DIR}" && pwd)"
   fi
+elif [[ "${WITH_GIT_HOOKS}" -eq -1 ]]; then
+  WITH_GIT_HOOKS=0
 fi
 
 # Detect Engram binary portably
@@ -201,7 +216,28 @@ for ag in "${AGENTS[@]}"; do
   fi
 done
 
-# 3. Optional verification pass
+# 3. Universal Git pre-commit hook (enforces secrets + GSD across ALL 6 agents incl. Freebuff)
+if [[ "${MODE}" == "project" && "${WITH_GIT_HOOKS}" -eq 1 && -d "${PROJECT_DIR}/.git" ]]; then
+  HOOKS_SRC_DIR="${PROJECT_DIR}/.agents/hooks"
+  if [[ ! -f "${HOOKS_SRC_DIR}/git_pre_commit.py" ]]; then
+    HOOKS_SRC_DIR="${SCRIPT_DIR}/hooks"
+  fi
+  if [[ "${DRY_RUN}" -eq 1 ]]; then
+    echo "[dry-run] instalar ${PROJECT_DIR}/.githooks/pre-commit -> python3 ${HOOKS_SRC_DIR}/git_pre_commit.py"
+    echo "[dry-run] git -C ${PROJECT_DIR} config core.hooksPath .githooks"
+  else
+    mkdir -p "${PROJECT_DIR}/.githooks"
+    cat > "${PROJECT_DIR}/.githooks/pre-commit" <<EOF
+#!/usr/bin/env bash
+exec python3 "${HOOKS_SRC_DIR}/git_pre_commit.py"
+EOF
+    chmod +x "${PROJECT_DIR}/.githooks/pre-commit"
+    git -C "${PROJECT_DIR}" config core.hooksPath .githooks
+    echo "[install] Git pre-commit universal instalado en ${PROJECT_DIR}/.githooks/pre-commit (secretos + GSD para todos los agentes)"
+  fi
+fi
+
+# 4. Optional verification pass
 if [[ "${RUN_VERIFY}" -eq 1 ]]; then
   if [[ "${DRY_RUN}" -eq 1 ]]; then
     echo "[dry-run] bash ${SCRIPT_DIR}/scripts/verify.sh"

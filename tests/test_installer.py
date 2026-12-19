@@ -42,6 +42,14 @@ class TestInstallerAndAdapters(unittest.TestCase):
             # Zero files written under fake_home in dry-run mode
             self.assertEqual(list(fake_home.iterdir()), [])
 
+    def test_default_dry_run_includes_gsd(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp)
+            proc = self._run_install(["--dry-run"], fake_home)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("get-shit-done-cc@latest", proc.stdout)
+            self.assertEqual(list(fake_home.iterdir()), [])
+
     def test_global_install_all_6_agents_idempotent_and_doctor_passes(self) -> None:
         with tempfile.TemporaryDirectory() as home_tmp:
             fake_home = Path(home_tmp)
@@ -85,21 +93,27 @@ class TestInstallerAndAdapters(unittest.TestCase):
             self.assertTrue((fake_home / ".claude" / "hooks" / "hook_bridge.py").is_file())
             self.assertTrue((fake_home / ".claude" / "CLAUDE.md").is_file())
 
-            # Cursor: .mdc rules with alwaysApply + mcp.json
+            # Cursor: .mdc rules with alwaysApply + hooks.json + mcp.json
             cursor_mdc = list((fake_home / ".cursor" / "rules").glob("*.mdc"))
             self.assertGreaterEqual(len(cursor_mdc), 3)
             self.assertIn("alwaysApply: true", cursor_mdc[0].read_text(encoding="utf-8"))
             self.assertIn("engram", json.loads((fake_home / ".cursor" / "mcp.json").read_text(encoding="utf-8"))["mcpServers"])
+            cur_hooks = json.loads((fake_home / ".cursor" / "hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(cur_hooks["version"], 1)
+            self.assertEqual(len(cur_hooks["hooks"]["beforeShellExecution"]), 1)
 
-            # Codex: AGENTS.md + config.toml
+            # Codex: AGENTS.md + hooks.json + config.toml
             codex_toml = (fake_home / ".codex" / "config.toml").read_text(encoding="utf-8")
             self.assertIn("[mcp_servers.engram]", codex_toml)
             self.assertTrue((fake_home / ".codex" / "AGENTS.md").is_file())
+            codex_hooks = json.loads((fake_home / ".codex" / "hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(codex_hooks["hooks"]["PreToolUse"]), 1)
 
-            # OpenCode: AGENTS.md + opencode.json
+            # OpenCode: AGENTS.md + opencode.json + plugin
             oc = json.loads((fake_home / ".config" / "opencode" / "opencode.json").read_text(encoding="utf-8"))
             self.assertEqual(oc["mcp"]["engram"]["type"], "local")
             self.assertTrue((fake_home / ".config" / "opencode" / "AGENTS.md").is_file())
+            self.assertTrue((fake_home / ".config" / "opencode" / "plugins" / "harness-propio.js").is_file())
 
             # Freebuff: ~/.agents/mcp.json (merged preserving existing) + rules + AGENTS.md + skills dir
             fb_mcp = json.loads((fake_home / ".agents" / "mcp.json").read_text(encoding="utf-8"))
@@ -138,8 +152,9 @@ class TestInstallerAndAdapters(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as proj_tmp:
             fake_home = Path(home_tmp)
             proj = Path(proj_tmp)
+            subprocess.run(["git", "init", "-b", "main"], cwd=proj, check=True, capture_output=True)
             r = self._run_install(
-                ["--agent", "all", "--project", str(proj), "--pack", "none", "--with-mcp"],
+                ["--agent", "all", "--project", str(proj), "--pack", "none", "--no-gsd", "--with-mcp"],
                 fake_home,
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -149,6 +164,14 @@ class TestInstallerAndAdapters(unittest.TestCase):
             self.assertTrue((proj / "AGENTS.md").is_file())
             self.assertTrue((proj / ".agents" / "skills" / "gauntlet-loop" / "SKILL.md").is_file())
             self.assertTrue((proj / ".agents" / "skills" / "deep-research" / "SKILL.md").is_file())
+            self.assertTrue((proj / ".githooks" / "pre-commit").is_file())
+            hp = subprocess.run(
+                ["git", "-C", str(proj), "config", "--get", "core.hooksPath"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(hp.stdout.strip(), ".githooks")
 
     def test_local_mirror_skills_for_freebuff(self) -> None:
         with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as src_tmp:
@@ -159,7 +182,7 @@ class TestInstallerAndAdapters(unittest.TestCase):
             (demo / "SKILL.md").write_text("---\nname: mi-skill-local\ndescription: Demo\n---\n# Demo\n", encoding="utf-8")
 
             r = self._run_install(
-                ["--agent", "freebuff", "--global", "--pack", "none", "--from-local", str(local_skills)],
+                ["--agent", "freebuff", "--global", "--pack", "none", "--no-gsd", "--from-local", str(local_skills)],
                 fake_home,
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

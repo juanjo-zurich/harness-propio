@@ -49,7 +49,7 @@ EXECUTABLE_GLOBS = (
     "hooks/*.py",
     "hooks/verify.template.sh",
     "adapters/*/install.sh",
-    "adapters/claude-code/hook_bridge.py",
+    "adapters/*/hook_bridge.py",
 )
 
 # Avoid embedding the literal username pattern directly in code by matching generic home dirs

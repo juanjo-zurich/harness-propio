@@ -134,6 +134,43 @@ def merge_claude_settings(target: Path, bridge_path: str) -> None:
     print(f"[config] Hooks de Claude Code asegurados en {target}")
 
 
+def merge_cursor_hooks(target: Path, bridge_path: str) -> None:
+    data = _load_json_dict(target)
+    data["version"] = 1
+    hooks = data.get("hooks")
+    if hooks is None:
+        hooks = {}
+        data["hooks"] = hooks
+    elif not isinstance(hooks, dict):
+        raise SystemExit(f"Error: 'hooks' en {target} no es un objeto JSON.")
+
+    desired: dict[str, dict[str, Any]] = {
+        "beforeShellExecution": {
+            "command": f"python3 {bridge_path} before-shell",
+            "timeout": 5,
+            "failClosed": False,
+        },
+        "stop": {
+            "command": f"python3 {bridge_path} stop",
+            "timeout": 5,
+        },
+    }
+    for event_name, entry in desired.items():
+        existing = hooks.get(event_name)
+        if not isinstance(existing, list):
+            existing = []
+        filtered = [
+            item
+            for item in existing
+            if not (isinstance(item, dict) and "hook_bridge.py" in str(item.get("command", "")))
+        ]
+        filtered.append(entry)
+        hooks[event_name] = filtered
+
+    _atomic_write(target, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    print(f"[config] Hooks de Cursor asegurados en {target}")
+
+
 def merge_codex_toml(target: Path, engram_bin: str) -> None:
     existing = target.read_text(encoding="utf-8") if target.is_file() else ""
     start_tag = "# harness-propio:engram:start"
@@ -194,6 +231,10 @@ def main() -> int:
     p_cs.add_argument("--target", required=True)
     p_cs.add_argument("--bridge", required=True)
 
+    p_cur = sub.add_parser("cursor-hooks")
+    p_cur.add_argument("--target", required=True)
+    p_cur.add_argument("--bridge", required=True)
+
     p_toml = sub.add_parser("codex-toml")
     p_toml.add_argument("--target", required=True)
     p_toml.add_argument("--command", required=True)
@@ -212,6 +253,8 @@ def main() -> int:
             merge_mcp_json(Path(args.target), args.key, args.name, cfg)
     elif args.cmd == "claude-settings":
         merge_claude_settings(Path(args.target), args.bridge)
+    elif args.cmd == "cursor-hooks":
+        merge_cursor_hooks(Path(args.target), args.bridge)
     elif args.cmd == "codex-toml":
         merge_codex_toml(Path(args.target), args.command)
     elif args.cmd == "md-section":

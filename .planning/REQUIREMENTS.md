@@ -7,7 +7,9 @@
 - [x] `HOOK-02`: `SessionStart` (`hooks/session_context.py`) inyecta contexto compacto (<3.800 bytes UTF-8) con estado Git, stack, verificación, memoria Engram (`?mode=ro`), detector de patrones repetidos y recordatorio condicional GSD si falta `.planning/`.
 - [x] `HOOK-03`: `Stop` (`hooks/stop_verify_gate.py`) exige `scripts/verify.sh` (hash en `.git/.verify_last_run`) o verificación del stack y `mem_save` en Engram tras editar código, aislado por turno `USER_INPUT`.
 - [x] `HOOK-04`: Interruptor en runtime `HARNESS_HOOKS_ENABLED=0` y puente `adapters/claude-code/hook_bridge.py` para Claude Code.
-- [x] `HOOK-05`: Puerta GSD en `Stop` (`hooks/stop_verify_gate.py`) que exige actualizar `.planning/STATE.md` cuando existe y se ha editado código.
+- [x] `HOOK-05`: Puerta GSD en `Stop` (`hooks/stop_verify_gate.py`) que exige actualizar `.planning/STATE.md` cuando existe y se ha editado código, y avisa al editar ≥ `HARNESS_GSD_MIN_FILES` (defecto `4`) sin `.planning/` (respetando `/gauntlet-loop`).
+- [x] `HOOK-06`: Hook universal `hooks/git_pre_commit.py` (`.githooks/pre-commit`) + puentes nativos para Cursor (`hooks.json`), Codex (`hooks.json`) y OpenCode (`plugins/harness-propio.js`), forzando secretos + GSD en los 6 agentes (incluido Freebuff).
+- [x] `HOOK-07`: GSD activado por defecto en `install.sh` (`--no-gsd` para omitir) y reubicación automática de workflows GSD de Antigravity a `~/.gemini/config/get-shit-done/`.
 
 ### Instalador, dependencias y agentes (`INST-*`)
 - [x] `INST-01`: `install.sh` idempotente con `--global`, `--project`, `--all`, `--profile core|full`, `--dry-run`, `--verify`, re-exec POSIX `sh`→`bash` y resolución de symlinks.

@@ -61,11 +61,15 @@ bash install.sh --agent claude --pack core,web-creative
 |---|---|---|---|---|---|---|
 | **Antigravity** | `~/.gemini/config/` | `.agents/` | Nativo (`hooks.json`, rutas absolutas) | `rules/*.md` | `skills/` | `mcp_config.json` |
 | **Claude Code** | `~/.claude/` | `.claude/` | Nativo (`hook_bridge.py` + `settings.json`) | `rules/*.md` + `CLAUDE.md` | `skills/` | `~/.claude.json` / `.mcp.json` |
-| **Cursor** | `~/.cursor/` | `.cursor/` | — | `rules/*.mdc` (`alwaysApply: true`) | `skills/` | `mcp.json` |
-| **Codex** | `~/.codex/` | `.codex/` + raíz | — | `AGENTS.md` | `skills/` | `config.toml` (`[mcp_servers.engram]`) |
-| **OpenCode** | `~/.config/opencode/` | raíz + `.opencode/` | — | `AGENTS.md` | `skills/` | `opencode.json` (`mcp.engram`) |
-| **Freebuff** | `~/.agents/` | `.agents/` + raíz | — | `rules/*.md` + `AGENTS.md` | `skills/` (`/skill:<nombre>`) | `.agents/mcp.json` |
+| **Cursor** | `~/.cursor/` | `.cursor/` | Nativo (`hook_bridge.py` + `hooks.json` v1.7+) | `rules/*.mdc` (`alwaysApply: true`) | `skills/` | `mcp.json` |
+| **Codex** | `~/.codex/` | `.codex/` + raíz | Nativo (`hook_bridge.py` + `hooks.json`) | `AGENTS.md` | `skills/` | `config.toml` (`[mcp_servers.engram]`) |
+| **OpenCode** | `~/.config/opencode/` | raíz + `.opencode/` | Plugin JS (`plugins/harness-propio.js`) | `AGENTS.md` | `skills/` | `opencode.json` (`mcp.engram`) |
+| **Freebuff** | `~/.agents/` | `.agents/` + raíz | Git pre-commit universal (`.githooks/pre-commit`) | `rules/*.md` + `AGENTS.md` | `skills/` (`/skill:<nombre>`) | `.agents/mcp.json` |
 
+> **Cumplimiento universal de GSD y secretos**: En modo `--project`, `install.sh` activa además `.githooks/pre-commit` (`hooks/git_pre_commit.py`) mediante `core.hooksPath`, bloqueando `.env`/secretos y exigiendo actualizar `.planning/STATE.md` (o iniciar GSD al commitear ≥ `HARNESS_GSD_MIN_FILES` archivos, defecto `4`) sin importar qué agente haga el commit (incluido **Freebuff**). Excepción puntual de GSD: `HARNESS_GSD_ENFORCE=0 git commit ...`.
+>
+> **GSD por defecto y workflows legibles**: `install.sh` instala GSD por defecto (`--no-gsd` para omitirlo) y reubica automáticamente los workflows de Antigravity a `~/.gemini/config/get-shit-done/` para evitar bloqueos de lectura.
+>
 > **Nota sobre Freebuff**: En modo proyecto, Freebuff lee `.agents/mcp.json` mientras que Antigravity lee `.agents/mcp_config.json`, así que ambos conviven sin colisiones. La primera vez que abras un repo con `.agents/mcp.json`, Freebuff mostrará un aviso de confianza (*trust prompt*) antes de arrancar servidores MCP. `AGENTS.md` tiene prioridad sobre `CLAUDE.md`.
 
 ## Qué incluye

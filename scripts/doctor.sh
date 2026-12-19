@@ -106,6 +106,12 @@ for ag in targets:
         add_check("antigravity", "hooks.json", "ok" if valid_json(h_json) else "missing", str(h_json))
         add_check("antigravity", "rules", "ok" if (base / "rules" / "engram-mandatory.md").is_file() else "missing", str(base / "rules"))
         check_gsd_for_agent("antigravity", base / "skills")
+        gsd_cfg = home / ".gemini" / "config" / "get-shit-done"
+        gsd_blocked = home / ".gemini" / "antigravity" / "get-shit-done"
+        if gsd_cfg.is_dir():
+            add_check("antigravity", "gsd-workflows", "ok", str(gsd_cfg))
+        elif gsd_blocked.is_dir():
+            add_check("antigravity", "gsd-workflows", "warning", f"en ruta restringida {gsd_blocked}; reubica a {gsd_cfg}")
     elif ag == "claude":
         base = (proj / ".claude") if proj else (home / ".claude")
         s_json = base / "settings.json"
@@ -115,23 +121,31 @@ for ag in targets:
     elif ag == "cursor":
         base = (proj / ".cursor") if proj else (home / ".cursor")
         m_json = base / "mcp.json"
+        h_json = base / "hooks.json"
         rules_ok = any((base / "rules").glob("*.mdc")) if (base / "rules").is_dir() else False
         add_check("cursor", "rules/*.mdc", "ok" if rules_ok else "missing", str(base / "rules"))
+        add_check("cursor", "hooks.json", "ok" if valid_json(h_json) else "missing", str(h_json))
         add_check("cursor", "mcp.json", "ok" if valid_json(m_json) else "missing", str(m_json))
         check_gsd_for_agent("cursor", base / "skills")
     elif ag == "codex":
+        codex_dir = (proj / ".codex") if proj else (home / ".codex")
         agents_md = (proj / "AGENTS.md") if proj else (home / ".codex" / "AGENTS.md")
-        cfg_toml = (proj / ".codex" / "config.toml") if proj else (home / ".codex" / "config.toml")
+        cfg_toml = codex_dir / "config.toml"
+        h_json = codex_dir / "hooks.json"
         skills_dir = (proj / ".agents" / "skills") if proj else (home / ".codex" / "skills")
         add_check("codex", "AGENTS.md", "ok" if agents_md.is_file() else "missing", str(agents_md))
+        add_check("codex", "hooks.json", "ok" if valid_json(h_json) else "missing", str(h_json))
         add_check("codex", "config.toml", "ok" if cfg_toml.is_file() else "missing", str(cfg_toml))
         check_gsd_for_agent("codex", skills_dir)
     elif ag == "opencode":
         agents_md = (proj / "AGENTS.md") if proj else (home / ".config" / "opencode" / "AGENTS.md")
         oc_json = (proj / "opencode.json") if proj else (home / ".config" / "opencode" / "opencode.json")
-        skills_dir = (proj / ".opencode" / "skills") if proj else (home / ".config" / "opencode" / "skills")
+        oc_data = (proj / ".opencode") if proj else (home / ".config" / "opencode")
+        plugin_js = oc_data / "plugins" / "harness-propio.js"
+        skills_dir = oc_data / "skills"
         add_check("opencode", "AGENTS.md", "ok" if agents_md.is_file() else "missing", str(agents_md))
         add_check("opencode", "opencode.json", "ok" if valid_json(oc_json) else "missing", str(oc_json))
+        add_check("opencode", "plugin", "ok" if plugin_js.is_file() else "missing", str(plugin_js))
         check_gsd_for_agent("opencode", skills_dir)
     elif ag == "freebuff":
         agents_dir = (proj / ".agents") if proj else (home / ".agents")
@@ -142,6 +156,10 @@ for ag in targets:
         add_check("freebuff", "mcp.json", "ok" if valid_json(mcp_json) else "missing", str(mcp_json))
         add_check("freebuff", "skills", "ok" if skills_dir.is_dir() else "missing", str(skills_dir))
         check_gsd_for_agent("freebuff", skills_dir)
+
+if proj and (proj / ".git").is_dir():
+    hook_file = proj / ".githooks" / "pre-commit"
+    add_check("git", "pre-commit", "ok" if hook_file.is_file() else "warning", str(hook_file))
 
 errors = sum(1 for c in checks if c["status"] == "error")
 warnings = sum(1 for c in checks if c["status"] == "warning")

@@ -24,7 +24,14 @@ run_cmd() {
 }
 
 echo "[freebuff] Destino: ${AGENTS_DIR} (modo=${MODE})"
-run_cmd mkdir -p "${AGENTS_DIR}/rules" "${AGENTS_DIR}/skills"
+run_cmd mkdir -p "${AGENTS_DIR}/hooks" "${AGENTS_DIR}/rules" "${AGENTS_DIR}/skills"
+
+for f in pre_tool_guard.py session_context.py stop_verify_gate.py git_pre_commit.py verify.template.sh; do
+  run_cmd cp "${REPO_ROOT}/hooks/${f}" "${AGENTS_DIR}/hooks/${f}"
+done
+if [[ "${DRY_RUN}" -eq 0 ]]; then
+  chmod +x "${AGENTS_DIR}/hooks/"*.py "${AGENTS_DIR}/hooks/verify.template.sh"
+fi
 
 for rule in "${REPO_ROOT}/rules/"*.md; do
   [[ -f "${rule}" ]] && run_cmd cp "${rule}" "${AGENTS_DIR}/rules/$(basename "${rule}")"

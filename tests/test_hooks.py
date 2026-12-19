@@ -23,6 +23,8 @@ SESSION_SCRIPT = HOOKS_DIR / "session_context.py"
 STOP_SCRIPT = HOOKS_DIR / "stop_verify_gate.py"
 VERIFY_TEMPLATE = HOOKS_DIR / "verify.template.sh"
 CLAUDE_BRIDGE = ROOT_DIR / "adapters" / "claude-code" / "hook_bridge.py"
+CURSOR_BRIDGE = ROOT_DIR / "adapters" / "cursor" / "hook_bridge.py"
+GIT_PRE_COMMIT = HOOKS_DIR / "git_pre_commit.py"
 HOOKS_JSON = ROOT_DIR / "hooks.json"
 RULE_ENGRAM = ROOT_DIR / "rules" / "engram-mandatory.md"
 RULE_GSD = ROOT_DIR / "rules" / "gsd-auto.md"
@@ -686,6 +688,77 @@ class TestStopVerifyAndEngramGate(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertNotIn(".planning/STATE.md", out.get("reason", ""))
 
+    def test_gsd_min_files_threshold_and_gauntlet_bypass(self) -> None:
+        with init_temp_git_repo() as tmp, tempfile.TemporaryDirectory() as engram_dir:
+            # 3 files -> below default threshold (4) -> allowed
+            t3 = write_transcript(
+                Path(engram_dir) / "t3.jsonl",
+                [
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "small fix"},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/a.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/b.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/c.py"'}}]},
+                    {"tool_calls": [{"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}]},
+                ],
+            )
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(t3)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {"decision": "allow"})
+
+            # 4 files without .planning/ -> triggers GSD activation reminder
+            t4 = write_transcript(
+                Path(engram_dir) / "t4.jsonl",
+                [
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "big feature"},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/a.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/b.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/c.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/d.py"'}}]},
+                    {"tool_calls": [{"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}]},
+                ],
+            )
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(t4)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out.get("decision"), "continue")
+            self.assertIn("gsd-new-project", out.get("reason", ""))
+
+            # HARNESS_GSD_MIN_FILES=0 disables threshold check
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(t4)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1", "HARNESS_GSD_MIN_FILES": "0"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {"decision": "allow"})
+
+            # Explicit /gauntlet-loop bypasses no-planning GSD reminder (Option B)
+            tg = write_transcript(
+                Path(engram_dir) / "tg.jsonl",
+                [
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "/gauntlet-loop build app"},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/a.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/b.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/c.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/d.py"'}}]},
+                    {"tool_calls": [{"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}]},
+                ],
+            )
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(tg)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {"decision": "allow"})
+
     def test_unconfigured_template_exits_2_and_reports_not_run(self) -> None:
         with init_temp_git_repo() as tmp:
             repo = Path(tmp)
@@ -741,6 +814,91 @@ class TestClaudeCodeHookBridge(unittest.TestCase):
             code, out, _ = run_bridge("stop", {"cwd": tmp, "stop_hook_active": True})
             self.assertEqual(code, 0)
             self.assertEqual(out.strip(), "")
+
+
+class TestGitPreCommitHook(unittest.TestCase):
+    def _run_pre_commit(self, cwd: Path, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env.pop("HARNESS_HOOKS_ENABLED", None)
+        env.pop("HARNESS_GSD_ENFORCE", None)
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            [sys.executable, str(GIT_PRE_COMMIT)],
+            cwd=str(cwd),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_blocks_secret_and_env_in_stage(self) -> None:
+        with init_temp_git_repo() as tmp:
+            repo = Path(tmp)
+            (repo / ".env").write_text("FOO=bar\n", encoding="utf-8")
+            subprocess.run(["git", "add", ".env"], cwd=repo, check=True)
+            res = self._run_pre_commit(repo)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn(".env", res.stderr)
+
+            subprocess.run(["git", "reset", "HEAD", ".env"], cwd=repo, check=True, capture_output=True)
+            fake_aws = "AKIA" + "1234567890ABCDEF"
+            (repo / "cfg.py").write_text(f"KEY = '{fake_aws}'\n", encoding="utf-8")
+            subprocess.run(["git", "add", "cfg.py"], cwd=repo, check=True)
+            res = self._run_pre_commit(repo)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("AWS", res.stderr)
+            self.assertNotIn(fake_aws, res.stderr)
+
+    def test_enforces_gsd_state_and_no_planning_threshold(self) -> None:
+        with init_temp_git_repo() as tmp:
+            repo = Path(tmp)
+            for name in ("a.py", "b.py", "c.py", "d.py"):
+                (repo / name).write_text("x = 1\n", encoding="utf-8")
+                subprocess.run(["git", "add", name], cwd=repo, check=True)
+            # >=4 files without .planning/ -> blocked
+            res = self._run_pre_commit(repo)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("sin `.planning/`", res.stderr)
+
+            # HARNESS_GSD_ENFORCE=0 bypasses GSD check
+            res_bypass = self._run_pre_commit(repo, extra_env={"HARNESS_GSD_ENFORCE": "0"})
+            self.assertEqual(res_bypass.returncode, 0, res_bypass.stderr)
+
+            # Add .planning/STATE.md -> code staged without STATE.md blocks, with STATE.md allows
+            (repo / ".planning").mkdir()
+            (repo / ".planning" / "STATE.md").write_text("# STATE\n", encoding="utf-8")
+            res_state_missing = self._run_pre_commit(repo)
+            self.assertEqual(res_state_missing.returncode, 1)
+            self.assertIn(".planning/STATE.md", res_state_missing.stderr)
+
+            subprocess.run(["git", "add", ".planning/STATE.md"], cwd=repo, check=True)
+            res_ok = self._run_pre_commit(repo)
+            self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+
+
+class TestCursorHookBridge(unittest.TestCase):
+    def _run_cursor(self, event: str, payload: dict[str, Any]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(CURSOR_BRIDGE), event],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_before_shell_deny_ask_allow(self) -> None:
+        r_deny = self._run_cursor("before-shell", {"command": "rm -rf /", "cwd": "/tmp"})
+        self.assertEqual(r_deny.returncode, 0)
+        self.assertEqual(json.loads(r_deny.stdout)["permission"], "deny")
+
+        r_ask = self._run_cursor("before-shell", {"command": "git commit --no-verify -m x", "cwd": "/tmp"})
+        self.assertEqual(r_ask.returncode, 0)
+        self.assertEqual(json.loads(r_ask.stdout)["permission"], "ask")
+
+        r_allow = self._run_cursor("before-shell", {"command": "ls -la", "cwd": "/tmp"})
+        self.assertEqual(r_allow.returncode, 0)
+        self.assertEqual(json.loads(r_allow.stdout)["permission"], "allow")
 
 
 class TestHooksSchema(unittest.TestCase):

@@ -24,7 +24,19 @@ run_cmd() {
 }
 
 echo "[codex] Destino: ${CODEX_DIR} (modo=${MODE})"
-run_cmd mkdir -p "${CODEX_DIR}" "${SKILLS_DIR}"
+run_cmd mkdir -p "${CODEX_DIR}/hooks" "${SKILLS_DIR}"
+
+for f in pre_tool_guard.py session_context.py stop_verify_gate.py git_pre_commit.py verify.template.sh; do
+  run_cmd cp "${REPO_ROOT}/hooks/${f}" "${CODEX_DIR}/hooks/${f}"
+done
+run_cmd cp "${REPO_ROOT}/adapters/claude-code/hook_bridge.py" "${CODEX_DIR}/hooks/hook_bridge.py"
+if [[ "${DRY_RUN}" -eq 0 ]]; then
+  chmod +x "${CODEX_DIR}/hooks/"*.py "${CODEX_DIR}/hooks/verify.template.sh"
+fi
+
+run_cmd python3 "${REPO_ROOT}/scripts/config_merge.py" claude-settings \
+  --target "${CODEX_DIR}/hooks.json" \
+  --bridge "${CODEX_DIR}/hooks/hook_bridge.py"
 
 run_cmd python3 "${REPO_ROOT}/scripts/config_merge.py" md-section \
   --target "${AGENTS_MD}" \

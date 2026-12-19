@@ -20,7 +20,19 @@ run_cmd() {
 }
 
 echo "[cursor] Destino: ${TARGET_DIR} (modo=${MODE})"
-run_cmd mkdir -p "${TARGET_DIR}/rules" "${TARGET_DIR}/skills"
+run_cmd mkdir -p "${TARGET_DIR}/hooks" "${TARGET_DIR}/rules" "${TARGET_DIR}/skills"
+
+for f in pre_tool_guard.py session_context.py stop_verify_gate.py git_pre_commit.py verify.template.sh; do
+  run_cmd cp "${REPO_ROOT}/hooks/${f}" "${TARGET_DIR}/hooks/${f}"
+done
+run_cmd cp "${REPO_ROOT}/adapters/cursor/hook_bridge.py" "${TARGET_DIR}/hooks/hook_bridge.py"
+if [[ "${DRY_RUN}" -eq 0 ]]; then
+  chmod +x "${TARGET_DIR}/hooks/"*.py "${TARGET_DIR}/hooks/verify.template.sh"
+fi
+
+run_cmd python3 "${REPO_ROOT}/scripts/config_merge.py" cursor-hooks \
+  --target "${TARGET_DIR}/hooks.json" \
+  --bridge "${TARGET_DIR}/hooks/hook_bridge.py"
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
   echo "[dry-run] convertir rules/*.md -> ${TARGET_DIR}/rules/*.mdc"

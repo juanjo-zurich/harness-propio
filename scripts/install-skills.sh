@@ -91,6 +91,46 @@ if [[ -n "${FROM_LOCAL}" ]]; then
 fi
 
 # 3. GSD suite (get-shit-done-cc)
+relocate_antigravity_gsd() {
+  local src_gsd="${HOME}/.gemini/antigravity/get-shit-done"
+  local dst_gsd="${HOME}/.gemini/config/get-shit-done"
+  if [[ "${AGENT}" != "antigravity" ]]; then
+    return 0
+  fi
+  if [[ -d "${src_gsd}" ]]; then
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+      echo "[dry-run] copiar ${src_gsd} -> ${dst_gsd} y reescribir @~/.gemini/antigravity/get-shit-done/ en ${DEST}/gsd-*/SKILL.md"
+    else
+      mkdir -p "${HOME}/.gemini/config"
+      rm -rf "${dst_gsd}"
+      cp -R "${src_gsd}" "${dst_gsd}"
+      echo "[skills] Workflows GSD reubicados a ruta legible por Antigravity: ${dst_gsd}"
+    fi
+  fi
+  if [[ -d "${dst_gsd}" && -d "${DEST}" ]]; then
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+      echo "[dry-run] reescribir referencias @~/.gemini/antigravity/get-shit-done/ -> @~/.gemini/config/get-shit-done/ en ${DEST}/gsd-*/SKILL.md"
+    else
+      DEST="${DEST}" python3 - <<'PY'
+import os
+from pathlib import Path
+
+dest = Path(os.environ["DEST"])
+old = "@~/.gemini/antigravity/get-shit-done/"
+new = "@~/.gemini/config/get-shit-done/"
+updated = 0
+for skill_md in sorted(dest.glob("gsd-*/SKILL.md")):
+    text = skill_md.read_text(encoding="utf-8")
+    if old in text:
+        skill_md.write_text(text.replace(old, new), encoding="utf-8")
+        updated += 1
+if updated:
+    print(f"[skills] Actualizadas {updated} skills gsd-* para leer desde ~/.gemini/config/get-shit-done/")
+PY
+    fi
+  fi
+}
+
 if [[ "${WITH_GSD}" -eq 1 ]]; then
   if command -v npx >/dev/null 2>&1 || [[ "${DRY_RUN}" -eq 1 ]]; then
     echo "[skills] Ejecutando instalador GSD (get-shit-done-cc@latest) para ${AGENT}..."
@@ -99,9 +139,12 @@ if [[ "${WITH_GSD}" -eq 1 ]]; then
     else
       npx --yes get-shit-done-cc@latest || echo "[skills] AVISO: el instalador de GSD terminó con errores o fue cancelado." >&2
     fi
+    relocate_antigravity_gsd
   else
     echo "[skills] AVISO: npx no disponible; instala Node.js para instalar GSD." >&2
   fi
+elif [[ "${AGENT}" == "antigravity" ]]; then
+  relocate_antigravity_gsd
 fi
 
 # 4. External skills declared in skills/manifest.json
