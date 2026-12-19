@@ -83,7 +83,7 @@ bash install.sh --uninstall --agent claude --restore-backup
 
 > **Cumplimiento universal de GSD y secretos**: En modo `--project`, `install.sh` activa además `.githooks/pre-commit` (`hooks/git_pre_commit.py`) mediante `core.hooksPath`, bloqueando `.env`/secretos y exigiendo actualizar `.planning/STATE.md` (o iniciar GSD al commitear ≥ `HARNESS_GSD_MIN_FILES` archivos, defecto `4`) sin importar qué agente haga el commit (incluido **Freebuff**). Excepción puntual de GSD: `HARNESS_GSD_ENFORCE=0 git commit ...`.
 >
-> **GSD por defecto y workflows legibles**: `install.sh` instala GSD por defecto (`--no-gsd` para omitirlo) y reubica automáticamente los workflows de Antigravity a `~/.gemini/config/get-shit-done/` para evitar bloqueos de lectura.
+> **GSD por defecto y workflows legibles**: `install.sh` instala GSD por defecto (`--no-gsd` para omitirlo) y reubica automáticamente los workflows de Antigravity a `~/.gemini/config/skills/gsd-help/references/get-shit-done/` (estructura oficial legible por Antigravity).
 >
 > **Nota sobre Freebuff**: En modo proyecto, Freebuff lee `.agents/mcp.json` mientras que Antigravity lee `.agents/mcp_config.json`, así que ambos conviven sin colisiones. La primera vez que abras un repo con `.agents/mcp.json`, Freebuff mostrará un aviso de confianza (*trust prompt*) antes de arrancar servidores MCP. `AGENTS.md` tiene prioridad sobre `CLAUDE.md`.
 

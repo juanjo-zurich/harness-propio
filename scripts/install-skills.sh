@@ -94,40 +94,70 @@ fi
 
 # 3. GSD suite (get-shit-done-cc)
 relocate_antigravity_gsd() {
-  local src_gsd="${HOME}/.gemini/antigravity/get-shit-done"
-  local dst_gsd="${HOME}/.gemini/config/get-shit-done"
   if [[ "${AGENT}" != "antigravity" ]]; then
     return 0
   fi
-  if [[ -d "${src_gsd}" ]]; then
+  local src_gsd=""
+  if [[ -d "${HOME}/.gemini/antigravity/get-shit-done" ]]; then
+    src_gsd="${HOME}/.gemini/antigravity/get-shit-done"
+  elif [[ -d "${HOME}/.gemini/config/get-shit-done" ]]; then
+    src_gsd="${HOME}/.gemini/config/get-shit-done"
+  fi
+  local dst_gsd="${DEST%/}/gsd-help/references/get-shit-done"
+
+  if [[ -n "${src_gsd}" ]]; then
     if [[ "${DRY_RUN}" -eq 1 ]]; then
-      echo "[dry-run] copiar ${src_gsd} -> ${dst_gsd} y reescribir @~/.gemini/antigravity/get-shit-done/ en ${DEST}/gsd-*/SKILL.md"
+      echo "[dry-run] copiar ${src_gsd} -> ${dst_gsd} y reescribir rutas GSD en ${DEST}/gsd-*/SKILL.md y ${dst_gsd}/**/*.md"
     else
-      mkdir -p "${HOME}/.gemini/config"
+      mkdir -p "${DEST%/}/gsd-help/references"
       rm -rf "${dst_gsd}"
       cp -R "${src_gsd}" "${dst_gsd}"
-      echo "[skills] Workflows GSD reubicados a ruta legible por Antigravity: ${dst_gsd}"
+      echo "[skills] Workflows GSD reubicados a estructura oficial legible por Antigravity: ${dst_gsd}"
     fi
   fi
   if [[ -d "${dst_gsd}" && -d "${DEST}" ]]; then
     if [[ "${DRY_RUN}" -eq 1 ]]; then
-      echo "[dry-run] reescribir referencias @~/.gemini/antigravity/get-shit-done/ -> @~/.gemini/config/get-shit-done/ en ${DEST}/gsd-*/SKILL.md"
+      echo "[dry-run] reescribir referencias get-shit-done -> ${dst_gsd}/ en ${DEST}/gsd-*/SKILL.md y ${dst_gsd}/**/*.md"
     else
-      DEST="${DEST}" python3 - <<'PY'
+      DEST="${DEST}" DST_GSD="${dst_gsd}" python3 - <<'PY'
 import os
 from pathlib import Path
 
-dest = Path(os.environ["DEST"])
-old = "@~/.gemini/antigravity/get-shit-done/"
-new = "@~/.gemini/config/get-shit-done/"
+home = Path.home().resolve()
+dest = Path(os.environ["DEST"]).resolve()
+dst_gsd = Path(os.environ["DST_GSD"]).resolve()
+
+global_skills = (home / ".gemini" / "config" / "skills").resolve()
+if dest == global_skills:
+    new_tilde = "~/.gemini/config/skills/gsd-help/references/get-shit-done/"
+    new_home = "$HOME/.gemini/config/skills/gsd-help/references/get-shit-done/"
+else:
+    prefix = str(dst_gsd).rstrip("/") + "/"
+    new_tilde = prefix
+    new_home = prefix
+
+replacements = (
+    ("~/.gemini/antigravity/get-shit-done/", new_tilde),
+    ("~/.gemini/config/get-shit-done/", new_tilde),
+    ("$HOME/.gemini/antigravity/get-shit-done/", new_home),
+    ("$HOME/.gemini/config/get-shit-done/", new_home),
+)
+
+targets = list(sorted(dest.glob("gsd-*/SKILL.md"))) + list(sorted(dst_gsd.rglob("*.md")))
 updated = 0
-for skill_md in sorted(dest.glob("gsd-*/SKILL.md")):
-    text = skill_md.read_text(encoding="utf-8")
-    if old in text:
-        skill_md.write_text(text.replace(old, new), encoding="utf-8")
+for md_file in targets:
+    if not md_file.is_file():
+        continue
+    text = md_file.read_text(encoding="utf-8", errors="replace")
+    new_text = text
+    for old, new in replacements:
+        if old in new_text:
+            new_text = new_text.replace(old, new)
+    if new_text != text:
+        md_file.write_text(new_text, encoding="utf-8")
         updated += 1
 if updated:
-    print(f"[skills] Actualizadas {updated} skills gsd-* para leer desde ~/.gemini/config/get-shit-done/")
+    print(f"[skills] Actualizados {updated} archivos Markdown GSD hacia {new_tilde}")
 PY
     fi
   fi

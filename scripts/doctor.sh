@@ -115,12 +115,18 @@ for ag in targets:
         add_check("antigravity", "hooks.json", "ok" if valid_json(h_json) else "missing", str(h_json))
         add_check("antigravity", "rules", "ok" if (base / "rules" / "engram-mandatory.md").is_file() else "missing", str(base / "rules"))
         check_gsd_for_agent("antigravity", base / "skills")
+        gsd_refs = base / "skills" / "gsd-help" / "references" / "get-shit-done"
         gsd_cfg = home / ".gemini" / "config" / "get-shit-done"
         gsd_blocked = home / ".gemini" / "antigravity" / "get-shit-done"
-        if gsd_cfg.is_dir():
-            add_check("antigravity", "gsd-workflows", "ok", str(gsd_cfg))
-        elif gsd_blocked.is_dir():
-            add_check("antigravity", "gsd-workflows", "warning", f"en ruta restringida {gsd_blocked}; reubica a {gsd_cfg}")
+        if gsd_refs.is_dir():
+            add_check("antigravity", "gsd-workflows", "ok", str(gsd_refs))
+        elif gsd_cfg.is_dir() or gsd_blocked.is_dir():
+            add_check(
+                "antigravity",
+                "gsd-workflows",
+                "warning",
+                f"workflows GSD fuera de skills/references (bloqueados por Antigravity); ejecuta: bash scripts/install-skills.sh --dest {base / 'skills'} --agent antigravity --pack none",
+            )
     elif ag == "claude":
         base = (proj / ".claude") if proj else (home / ".claude")
         s_json = base / "settings.json"

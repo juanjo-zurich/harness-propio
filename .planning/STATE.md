@@ -2,8 +2,8 @@
 
 ## Estado actual
 - **Milestone activo**: `v1.1` (listo para planificar; `v1.0` completado)
-- **Último hito**: Cierre de las 5 brechas de `/grill-me` (catálogo `owner/repo` en `skills/manifest.json`, propagación GSD, `--global-git-hooks`, `--with-optional-mcps` y fallback binario SHA-256 de Engram)
-- **Verificación**: `bash scripts/verify.sh` → `PASSED` (46/46 tests, 0 secretos, 0 rutas personales)
+- **Último hito**: Workflows GSD reubicados en `~/.gemini/config/skills/gsd-help/references/get-shit-done/` (legibles por Antigravity) y subagente verificador obligatorio por fase en `rules/gsd-auto.md` y `AGENTS.md`
+- **Verificación**: `bash scripts/verify.sh` → `PASSED` (47/47 tests, 0 secretos, 0 rutas personales)
 - **Siguiente acción**: Completar `E2E-01` (validación E2E real con Freebuff, Claude Code y Codex en entorno limpio)
 
 ## Decisiones clave
@@ -17,7 +17,7 @@
 | Métrica | Valor |
 |---|---|
 | Agentes soportados | 6 (`antigravity`, `claude`, `cursor`, `codex`, `opencode`, `freebuff`) |
-| Tests automatizados | 46/46 OK (`test_hooks.py` + `test_installer.py`) |
+| Tests automatizados | 47/47 OK (`test_hooks.py` + `test_installer.py`) |
 | Global hooks tests | 26 OK (1 skipped) |
 | Gauntlet-loop vs `everything-claude-code` | 3/3 piezas ganadas en Ronda 1 |
 

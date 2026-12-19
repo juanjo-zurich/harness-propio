@@ -530,6 +530,90 @@ class TestInstallerAndAdapters(unittest.TestCase):
             self.assertEqual(codex_toml2.count("[mcp_servers.context7]"), 1)
             self.assertEqual(codex_toml2.count("[mcp_servers.codegraph]"), 1)
 
+    def test_antigravity_gsd_relocation_moves_workflows_into_skills_references(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp)
+            wf_src = fake_home / ".gemini" / "antigravity" / "get-shit-done" / "workflows"
+            wf_src.mkdir(parents=True)
+            (wf_src / "execute-phase.md").write_text(
+                "Load @~/.gemini/antigravity/get-shit-done/references/ui.md\n"
+                "Run node $HOME/.gemini/antigravity/get-shit-done/bin/gsd-tools.cjs\n",
+                encoding="utf-8",
+            )
+            skill_dir = fake_home / ".gemini" / "config" / "skills" / "gsd-execute-phase"
+            skill_dir.mkdir(parents=True)
+            (skill_dir / "SKILL.md").write_text(
+                "---\nname: gsd-execute-phase\ndescription: Execute\n---\n"
+                "@~/.gemini/antigravity/get-shit-done/workflows/execute-phase.md\n",
+                encoding="utf-8",
+            )
+
+            env = os.environ.copy()
+            env["HOME"] = str(fake_home)
+            dest = fake_home / ".gemini" / "config" / "skills"
+            proc = subprocess.run(
+                [
+                    "bash",
+                    str(ROOT_DIR / "scripts" / "install-skills.sh"),
+                    "--dest",
+                    str(dest),
+                    "--agent",
+                    "antigravity",
+                    "--pack",
+                    "none",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+            moved_wf = dest / "gsd-help" / "references" / "get-shit-done" / "workflows" / "execute-phase.md"
+            self.assertTrue(moved_wf.is_file(), f"Expected relocated workflow at {moved_wf}")
+            wf_text = moved_wf.read_text(encoding="utf-8")
+            self.assertIn("@~/.gemini/config/skills/gsd-help/references/get-shit-done/references/ui.md", wf_text)
+            self.assertIn("$HOME/.gemini/config/skills/gsd-help/references/get-shit-done/bin/gsd-tools.cjs", wf_text)
+            self.assertNotIn("antigravity/get-shit-done", wf_text)
+
+            skill_text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+            self.assertIn("@~/.gemini/config/skills/gsd-help/references/get-shit-done/workflows/execute-phase.md", skill_text)
+            self.assertNotIn("antigravity/get-shit-done", skill_text)
+
+            # Re-run to verify idempotency (no double-nesting)
+            proc2 = subprocess.run(
+                [
+                    "bash",
+                    str(ROOT_DIR / "scripts" / "install-skills.sh"),
+                    "--dest",
+                    str(dest),
+                    "--agent",
+                    "antigravity",
+                    "--pack",
+                    "none",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
+            self.assertEqual(moved_wf.read_text(encoding="utf-8"), wf_text)
+
+            doc = subprocess.run(
+                ["bash", str(DOCTOR_SH), "--agent", "antigravity", "--json"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
+            wf_check = next(
+                c for c in json.loads(doc.stdout)["checks"]
+                if c["category"] == "antigravity" and c["name"] == "gsd-workflows"
+            )
+            self.assertEqual(wf_check["status"], "ok")
+
     def test_github_actions_ci_workflow_valid(self) -> None:
         wf = ROOT_DIR / ".github" / "workflows" / "verify.yml"
         self.assertTrue(wf.is_file(), f"Missing CI workflow: {wf}")

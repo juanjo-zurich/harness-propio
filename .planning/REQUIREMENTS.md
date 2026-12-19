@@ -9,7 +9,7 @@
 - [x] `HOOK-04`: Interruptor en runtime `HARNESS_HOOKS_ENABLED=0` y puente `adapters/claude-code/hook_bridge.py` para Claude Code.
 - [x] `HOOK-05`: Puerta GSD en `Stop` (`hooks/stop_verify_gate.py`) que exige actualizar `.planning/STATE.md` cuando existe y se ha editado código, y avisa al editar ≥ `HARNESS_GSD_MIN_FILES` (defecto `4`) sin `.planning/` (respetando `/gauntlet-loop`).
 - [x] `HOOK-06`: Hook universal `hooks/git_pre_commit.py` (`.githooks/pre-commit`) + puentes nativos para Cursor (`hooks.json`), Codex (`hooks.json`) y OpenCode (`plugins/harness-propio.js`), forzando secretos + GSD en los 6 agentes (incluido Freebuff).
-- [x] `HOOK-07`: GSD activado por defecto en `install.sh` (`--no-gsd` para omitir) y reubicación automática de workflows GSD de Antigravity a `~/.gemini/config/get-shit-done/`.
+- [x] `HOOK-07`: GSD activado por defecto en `install.sh` (`--no-gsd` para omitir), reubicación automática de workflows GSD de Antigravity a `~/.gemini/config/skills/gsd-help/references/get-shit-done/` y regla de subagente verificador independiente por fase.
 
 ### Instalador, dependencias y agentes (`INST-*`)
 - [x] `INST-01`: `install.sh` idempotente con `--global`, `--project`, `--all`, `--profile core|full`, `--dry-run`, `--verify`, re-exec POSIX `sh`→`bash` y resolución de symlinks.
@@ -21,7 +21,7 @@
 - [x] `INST-07`: `--global-git-hooks` (activo en `--all` salvo `--no-git-hooks`) instala `~/.githooks/pre-commit` encadenando hooks locales y se limpia al desinstalar el último agente global.
 
 ### Calidad y documentación (`QUAL-*`)
-- [x] `QUAL-01`: `scripts/verify.sh` ejecuta `typecheck`, `lint` (`scripts/check_hygiene.py`) y `test` (46/46 OK).
+- [x] `QUAL-01`: `scripts/verify.sh` ejecuta `typecheck`, `lint` (`scripts/check_hygiene.py`) y `test` (47/47 OK).
 - [x] `QUAL-02`: `scripts/doctor.sh` diagnostica binarios y los 6 agentes con soporte `--json`.
 - [x] `QUAL-03`: Evaluación `/gauntlet-loop` contra `affaan-m/everything-claude-code` (3/3 piezas ganadas en Ronda 1) con `README.md`, `AGENTS.md`, `LICENSE` y `.gitignore`.
 - [x] `QUAL-04`: Regla de convivencia GSD + `/gauntlet-loop` (Opción B) documentada en `rules/gsd-auto.md` y sincronizada globalmente.
