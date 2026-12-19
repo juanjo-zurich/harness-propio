@@ -1,0 +1,51 @@
+{
+  "mcpServers": {
+    "engram": {
+      "command": "engram",
+      "args": ["mcp"],
+      "env": {
+        "ENGRAM_DATA_DIR": "${ENGRAM_DATA_DIR}"
+      }
+    }
+  },
+  "_optionalServers": {
+    "context7": {
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp"],
+      "env": {
+        "CONTEXT7_API_KEY": "${CONTEXT7_API_KEY}"
+      }
+    },
+    "codegraph": {
+      "command": "codegraph",
+      "args": ["serve"]
+    },
+    "home-assistant": {
+      "command": "mcp-hass",
+      "args": [],
+      "env": {
+        "HASS_URL": "${HASS_URL}",
+        "HASS_TOKEN": "${HASS_TOKEN}"
+      }
+    },
+    "google-developer-knowledge": {
+      "command": "npx",
+      "args": ["-y", "@google/developer-knowledge-mcp"],
+      "env": {
+        "GOOGLE_API_KEY": "${GOOGLE_API_KEY}"
+      }
+    },
+    "blender": {
+      "command": "blender-mcp",
+      "args": []
+    },
+    "earshot": {
+      "command": "earshot-mcp",
+      "args": []
+    },
+    "rea": {
+      "command": "rea-mcp",
+      "args": []
+    }
+  }
+}

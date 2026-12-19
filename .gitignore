@@ -1,0 +1,61 @@
+# Secretos y entorno local
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.yaml
+secrets.json
+config/secrets.yml
+.secrets
+.claude/settings.local.json
+mcp_config.json
+.mcp.json
+
+# Memoria, bases de datos y respaldos locales
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.bak
+*.bak.*
+*.backup
+*.tmp
+*.log
+.engram/
+
+# Artefactos temporales del harness y gauntlet-loop
+.blind-staging/
+.gauntlet/
+.verify_last_run
+.git/.verify_last_run
+.tmp/
+tmp/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Node.js
+node_modules
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/settings.json
+.idea/

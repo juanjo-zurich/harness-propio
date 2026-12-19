@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Instala skills propias (bundled), GSD (get-shit-done-cc), catálogo externo o copia local.
+# Uso: bash scripts/install-skills.sh --dest <skills-dir> [--agent <name>] [--profile core|full] [--pack <name>] [--with-gsd] [--from-local <dir>] [--dry-run]
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+MANIFEST="${REPO_ROOT}/skills/manifest.json"
+
+DEST=""
+AGENT="antigravity"
+PROFILE="core"
+PACK=""
+WITH_GSD=0
+FROM_LOCAL=""
+DRY_RUN=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dest) DEST="${2:-}"; shift 2 ;;
+    --agent) AGENT="${2:-antigravity}"; shift 2 ;;
+    --profile) PROFILE="${2:-core}"; shift 2 ;;
+    --pack) PACK="${2:-}"; shift 2 ;;
+    --with-gsd) WITH_GSD=1; shift ;;
+    --from-local) FROM_LOCAL="${2:-}"; shift 2 ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h|--help)
+      echo "Uso: bash scripts/install-skills.sh --dest <dir> [--agent <name>] [--profile core|full] [--pack <name>] [--with-gsd] [--from-local <dir>] [--dry-run]"
+      exit 0
+      ;;
+    *)
+      echo "Error: opción desconocida en install-skills.sh: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ -z "${DEST}" ]]; then
+  echo "Error: --dest <skills-dir> es obligatorio." >&2
+  exit 1
+fi
+
+run_cmd() {
+  if [[ "${DRY_RUN}" -eq 1 ]]; then
+    echo "[dry-run] $*"
+  else
+    "$@"
+  fi
+}
+
+echo "[skills] Agente: ${AGENT} | Destino: ${DEST} | Perfil: ${PROFILE} | GSD: ${WITH_GSD} | dry-run=${DRY_RUN}"
+
+# 1. Bundled skills (always installed offline, zero network)
+if [[ -d "${REPO_ROOT}/skills/bundled" ]]; then
+  run_cmd mkdir -p "${DEST}"
+  for skill_dir in "${REPO_ROOT}/skills/bundled/"*; do
+    if [[ -d "${skill_dir}" && -f "${skill_dir}/SKILL.md" ]]; then
+      name="$(basename "${skill_dir}")"
+      target="${DEST}/${name}"
+      if [[ "${DRY_RUN}" -eq 1 ]]; then
+        echo "[dry-run] copiar skill bundled: ${name} -> ${target}"
+      else
+        rm -rf "${target}"
+        cp -R "${skill_dir}" "${target}"
+        echo "[skills] Instalada skill propia: ${name} -> ${target}"
+      fi
+    fi
+  done
+fi
+
+# 2. Optional local mirror (--from-local /ruta/skills)
+if [[ -n "${FROM_LOCAL}" ]]; then
+  if [[ ! -d "${FROM_LOCAL}" ]]; then
+    echo "[skills] AVISO: --from-local no existe: ${FROM_LOCAL}" >&2
+  else
+    run_cmd mkdir -p "${DEST}"
+    for local_skill in "${FROM_LOCAL}/"*; do
+      if [[ -d "${local_skill}" && -f "${local_skill}/SKILL.md" ]]; then
+        name="$(basename "${local_skill}")"
+        if [[ "${DRY_RUN}" -eq 1 ]]; then
+          echo "[dry-run] mirror local skill: ${name} -> ${DEST}/${name}"
+        else
+          rm -rf "${DEST}/${name}"
+          cp -R "${local_skill}" "${DEST}/${name}"
+          echo "[skills] Copiada skill local: ${name}"
+        fi
+      fi
+    done
+  fi
+fi
+
+# 3. GSD suite (get-shit-done-cc)
+if [[ "${WITH_GSD}" -eq 1 ]]; then
+  if command -v npx >/dev/null 2>&1 || [[ "${DRY_RUN}" -eq 1 ]]; then
+    echo "[skills] Ejecutando instalador GSD (get-shit-done-cc@latest) para ${AGENT}..."
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+      echo "[dry-run] npx --yes get-shit-done-cc@latest  # Selecciona runtime '${AGENT}' si es interactivo"
+    else
+      npx --yes get-shit-done-cc@latest || echo "[skills] AVISO: el instalador de GSD terminó con errores o fue cancelado." >&2
+    fi
+  else
+    echo "[skills] AVISO: npx no disponible; instala Node.js para instalar GSD." >&2
+  fi
+fi
+
+# 4. External skills declared in skills/manifest.json
+if [[ -f "${MANIFEST}" ]]; then
+  EXTERNAL_LINES="$(MANIFEST="${MANIFEST}" AGENT="${AGENT}" PROFILE="${PROFILE}" PACK="${PACK}" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+data = json.loads(Path(os.environ["MANIFEST"]).read_text(encoding="utf-8"))
+agent = os.environ["AGENT"]
+profile = os.environ["PROFILE"]
+pack_filter = os.environ["PACK"].strip()
+
+allowed_packs = set(data.get("profiles", {}).get(profile, ["core"]))
+if pack_filter:
+    allowed_packs = {p.strip() for p in pack_filter.split(",") if p.strip()}
+
+for item in data.get("skills", []):
+    if item.get("pack") not in allowed_packs:
+        continue
+    agents = item.get("agents", [])
+    if agents and agent not in agents:
+        continue
+    kind = item.get("kind", "")
+    if kind in ("skills-cli", "local-mirror", "antigravity-plugin"):
+        print(f"{kind}\t{item.get('id', '')}\t{item.get('source', '')}")
+PY
+)"
+  while IFS=$'\t' read -r kind sid source; do
+    [[ -z "${kind}" ]] && continue
+    case "${kind}" in
+      skills-cli)
+        if [[ "${DRY_RUN}" -eq 1 ]]; then
+          echo "[dry-run] npx --yes skills add ${source}"
+        elif command -v npx >/dev/null 2>&1; then
+          echo "[skills] Instalando desde catálogo: ${sid} (${source})"
+          npx --yes skills add "${source}" || echo "[skills] AVISO: no se pudo instalar automáticamente ${sid} (${source}); instálala manualmente si procede." >&2
+        else
+          echo "[skills] AVISO: falta npx para instalar ${sid} (${source})."
+        fi
+        ;;
+      local-mirror)
+        echo "[skills] Skill opcional '${sid}' (${source}): usa --from-local <dir> para replicarla desde tu entorno."
+        ;;
+      antigravity-plugin)
+        echo "[skills] Plugin nativo de Antigravity '${sid}' (${source}): instálalo/actívalo desde el Plugins Manager."
+        ;;
+    esac
+  done <<< "${EXTERNAL_LINES}"
+fi
+
+echo "[skills] Finalizado para ${AGENT}."

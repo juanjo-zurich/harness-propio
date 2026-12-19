@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+# Instalador unificado idempotente de harness-propio para 6 agentes:
+#   antigravity | claude | cursor | codex | opencode | freebuff | all
+#
+# Ejemplos:
+#   bash install.sh                                     # Antigravity global (hooks + reglas + skills bundled + Engram MCP)
+#   bash install.sh --all --profile full                # Los 6 agentes + deps + GSD + skills + MCP
+#   bash install.sh --agent freebuff --with-deps        # Instala Freebuff + Engram + reglas + skills + .agents/mcp.json
+#   bash install.sh --agent all --project /ruta/repo    # Instala los 6 agentes en un proyecto concreto
+#   bash install.sh --all --profile full --dry-run      # Previsualiza todas las acciones sin tocar nada
+
+# Re-exec under bash if invoked via POSIX sh (e.g. `sh install.sh`).
+if ! (eval '[[ 1 == 1 ]]' >/dev/null 2>&1); then
+  exec bash "$0" "$@"
+fi
+
+set -euo pipefail
+
+SCRIPT_PATH="$0"
+while [ -L "${SCRIPT_PATH}" ]; do
+  link_dir="$(cd "$(dirname "${SCRIPT_PATH}")" && pwd)"
+  SCRIPT_PATH="$(readlink "${SCRIPT_PATH}")"
+  [[ "${SCRIPT_PATH}" != /* ]] && SCRIPT_PATH="${link_dir}/${SCRIPT_PATH}"
+done
+SCRIPT_DIR="$(cd "$(dirname "${SCRIPT_PATH}")" && pwd)"
+
+AGENT="antigravity"
+MODE="global"
+PROJECT_DIR=""
+WITH_DEPS=0
+WITH_GSD=0
+WITH_SKILLS=1
+PROFILE="core"
+PACK=""
+WITH_MCP=1
+DRY_RUN=0
+RUN_VERIFY=0
+FROM_LOCAL=""
+
+usage() {
+  cat <<'EOF'
+Uso: bash install.sh [opciones]
+
+Opciones:
+  --agent <nombre>      antigravity | claude | cursor | codex | opencode | freebuff | all (def: antigravity)
+  --global              Instalación global en el directorio de usuario (por defecto)
+  --project <ruta>      Instalación por proyecto dentro de <ruta>
+  --all                 Atajo: --agent all --with-deps --with-gsd --with-skills --with-mcp
+  --with-deps           Comprueba e instala dependencias (git, python3, node, sqlite3, jq, Engram, etc.)
+  --with-gsd            Ejecuta el instalador de GSD (npx --yes get-shit-done-cc@latest)
+  --with-skills         Instala skills bundled y catálogo externo (activado por defecto)
+  --no-skills           Omite la instalación de skills externas (mantiene hooks y reglas)
+  --profile <p>         Perfil de dependencias/skills: core | full (def: core)
+  --pack <nombre>       Filtra skills externas por pack (separado por comas)
+  --from-local <dir>    Copia también skills locales desde <dir> al destino de cada agente
+  --with-mcp            Registra el servidor MCP de Engram (activado por defecto)
+  --no-mcp              Omite el registro de MCP
+  --dry-run             Muestra lo que se haría sin modificar ningún archivo
+  --verify              Ejecuta ./scripts/verify.sh al terminar
+  -h, --help            Muestra esta ayuda
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --agent) AGENT="${2:-}"; shift 2 ;;
+    --global) MODE="global"; PROJECT_DIR=""; shift ;;
+    --project)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Error: --project requiere una ruta." >&2
+        exit 1
+      fi
+      MODE="project"
+      PROJECT_DIR="$2"
+      shift 2
+      ;;
+    --all)
+      AGENT="all"
+      WITH_DEPS=1
+      WITH_GSD=1
+      WITH_SKILLS=1
+      WITH_MCP=1
+      shift
+      ;;
+    --with-deps) WITH_DEPS=1; shift ;;
+    --with-gsd) WITH_GSD=1; shift ;;
+    --with-skills) WITH_SKILLS=1; shift ;;
+    --no-skills) WITH_SKILLS=0; shift ;;
+    --profile) PROFILE="${2:-core}"; shift 2 ;;
+    --pack) PACK="${2:-}"; shift 2 ;;
+    --from-local) FROM_LOCAL="${2:-}"; shift 2 ;;
+    --with-mcp) WITH_MCP=1; shift ;;
+    --no-mcp) WITH_MCP=0; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    --verify) RUN_VERIFY=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *)
+      echo "Error: opción no reconocida: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+done
+
+case "${PROFILE}" in
+  core|full) ;;
+  *) echo "Error: --profile inválido '${PROFILE}' (usa core o full)." >&2; exit 1 ;;
+esac
+
+case "${AGENT}" in
+  antigravity|claude|cursor|codex|opencode|freebuff|all) ;;
+  *) echo "Error: --agent inválido '${AGENT}'." >&2; exit 1 ;;
+esac
+
+if [[ "${AGENT}" == "all" ]]; then
+  AGENTS=(antigravity claude cursor codex opencode freebuff)
+else
+  AGENTS=("${AGENT}")
+fi
+
+if [[ "${MODE}" == "project" ]]; then
+  mkdir -p "${PROJECT_DIR}" || true
+  if [[ -d "${PROJECT_DIR}" ]]; then
+    PROJECT_DIR="$(cd "${PROJECT_DIR}" && pwd)"
+  fi
+fi
+
+# Detect Engram binary portably
+ENGRAM_BIN="$(command -v engram || true)"
+if [[ -z "${ENGRAM_BIN}" ]]; then
+  for cand in /opt/homebrew/bin/engram /usr/local/bin/engram "${HOME}/.local/bin/engram" "${HOME}/go/bin/engram"; do
+    if [[ -x "${cand}" ]]; then
+      ENGRAM_BIN="${cand}"
+      break
+    fi
+  done
+fi
+if [[ -z "${ENGRAM_BIN}" ]]; then
+  ENGRAM_BIN="engram"
+fi
+
+echo "[install] Agentes: ${AGENTS[*]} | Modo: ${MODE} | Perfil: ${PROFILE} | Deps: ${WITH_DEPS} | GSD: ${WITH_GSD} | Skills: ${WITH_SKILLS} | MCP: ${WITH_MCP} | dry-run: ${DRY_RUN}"
+
+# 1. Dependencies (optional or --all)
+if [[ "${WITH_DEPS}" -eq 1 ]]; then
+  DEPS_ARGS=(--profile "${PROFILE}")
+  if [[ "${AGENT}" == "all" || "${AGENT}" == "freebuff" ]]; then
+    DEPS_ARGS+=(--with-freebuff)
+  fi
+  [[ "${DRY_RUN}" -eq 1 ]] && DEPS_ARGS+=(--dry-run)
+  bash "${SCRIPT_DIR}/scripts/install-deps.sh" "${DEPS_ARGS[@]}"
+fi
+
+# 2. Per-agent adapters + skills
+resolve_skills_dest() {
+  local ag="$1"
+  if [[ "${MODE}" == "project" ]]; then
+    case "${ag}" in
+      antigravity|codex|freebuff) echo "${PROJECT_DIR}/.agents/skills" ;;
+      claude) echo "${PROJECT_DIR}/.claude/skills" ;;
+      cursor) echo "${PROJECT_DIR}/.cursor/skills" ;;
+      opencode) echo "${PROJECT_DIR}/.opencode/skills" ;;
+    esac
+  else
+    case "${ag}" in
+      antigravity) echo "${HOME}/.gemini/config/skills" ;;
+      claude) echo "${HOME}/.claude/skills" ;;
+      cursor) echo "${HOME}/.cursor/skills" ;;
+      codex) echo "${HOME}/.codex/skills" ;;
+      opencode) echo "${HOME}/.config/opencode/skills" ;;
+      freebuff) echo "${HOME}/.agents/skills" ;;
+    esac
+  fi
+}
+
+adapter_dir_for() {
+  local ag="$1"
+  case "${ag}" in
+    claude) echo "claude-code" ;;
+    *) echo "${ag}" ;;
+  esac
+}
+
+GSD_RAN=0
+for ag in "${AGENTS[@]}"; do
+  ad="$(adapter_dir_for "${ag}")"
+  bash "${SCRIPT_DIR}/adapters/${ad}/install.sh" \
+    "${SCRIPT_DIR}" "${MODE}" "${PROJECT_DIR}" "${WITH_MCP}" "${DRY_RUN}" "${ENGRAM_BIN}"
+
+  if [[ "${WITH_SKILLS}" -eq 1 ]]; then
+    DEST_SKILLS="$(resolve_skills_dest "${ag}")"
+    SKILL_ARGS=(--dest "${DEST_SKILLS}" --agent "${ag}" --profile "${PROFILE}")
+    [[ -n "${PACK}" ]] && SKILL_ARGS+=(--pack "${PACK}")
+    [[ -n "${FROM_LOCAL}" ]] && SKILL_ARGS+=(--from-local "${FROM_LOCAL}")
+    if [[ "${WITH_GSD}" -eq 1 && "${GSD_RAN}" -eq 0 ]]; then
+      SKILL_ARGS+=(--with-gsd)
+      GSD_RAN=1
+    fi
+    [[ "${DRY_RUN}" -eq 1 ]] && SKILL_ARGS+=(--dry-run)
+    bash "${SCRIPT_DIR}/scripts/install-skills.sh" "${SKILL_ARGS[@]}"
+  fi
+done
+
+# 3. Optional verification pass
+if [[ "${RUN_VERIFY}" -eq 1 ]]; then
+  if [[ "${DRY_RUN}" -eq 1 ]]; then
+    echo "[dry-run] bash ${SCRIPT_DIR}/scripts/verify.sh"
+  else
+    bash "${SCRIPT_DIR}/scripts/verify.sh"
+  fi
+fi
+
+echo ""
+echo "[install] Completado."
+echo "[install] Diagnóstico recomendado: bash scripts/doctor.sh --agent ${AGENT}"
+if [[ "${MODE}" == "global" ]]; then
+  echo "[install] Para activar verify.sh en un repo: cp hooks/verify.template.sh <tu-repo>/scripts/verify.sh"
+fi

@@ -1,0 +1,144 @@
+# harness-propio
+
+Harness portátil, ligero y listo para GitHub que replica la configuración completa de Antigravity para **6 agentes de programación con IA**: **Antigravity**, **Claude Code**, **Cursor**, **Codex**, **OpenCode** y **Freebuff**.
+
+Incluye hooks deterministas de seguridad y verificación en Python estándar (cero dependencias externas), memoria persistente **Engram** (SQLite + FTS5 vía MCP), flujo **GSD** (*Get Shit Done*), catálogo completo de skills, plantillas MCP sin secretos, diagnóstico (`doctor.sh`), escáner de higiene y suite de pruebas automatizadas.
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    U["Usuario / Repositorio"] --> I["install.sh (idempotente)"]
+    I --> D["scripts/install-deps.sh\ngit, python3, node, sqlite3, jq, Engram, Freebuff"]
+    I --> S["scripts/install-skills.sh\nskills bundled + GSD + catálogo manifest.json"]
+    I --> A["Adapters (6 agentes)"]
+    A --> AG["Antigravity\n~/.gemini/config | .agents/"]
+    A --> CC["Claude Code\n~/.claude | .claude/"]
+    A --> CU["Cursor\n~/.cursor | .cursor/"]
+    A --> CX["Codex\n~/.codex | .codex/"]
+    A --> OC["OpenCode\n~/.config/opencode | opencode.json"]
+    A --> FB["Freebuff\n~/.agents | .agents/mcp.json"]
+    AG & CC --> H["Hooks Python stdlib\nPreToolUse · SessionStart · Stop"]
+    AG & CC & CU & CX & OC & FB --> E["Engram MCP\nSQLite + FTS5"]
+```
+
+## Inicio rápido (1 comando)
+
+Previsualiza todo sin modificar ningún archivo:
+
+```bash
+bash install.sh --all --profile full --dry-run
+```
+
+Instala el harness completo en los **6 agentes** (dependencias, Engram, GSD, skills y MCPs):
+
+```bash
+bash install.sh --all --profile full --verify
+```
+
+Otros usos frecuentes:
+
+```bash
+# Solo Antigravity global (por defecto)
+bash install.sh
+
+# Solo Freebuff + dependencias + CLI freebuff + Engram + skills
+bash install.sh --agent freebuff --with-deps --with-gsd
+
+# Instalar los 6 agentes en un proyecto concreto (coexisten sin colisiones)
+bash install.sh --agent all --project /ruta/a/tu-repo
+
+# Replicar también skills locales adicionales que ya tengas en tu máquina
+bash install.sh --agent all --from-local ~/.agents/skills
+
+# Solo un pack concreto de skills (p. ej. web-creative o automation)
+bash install.sh --agent claude --pack core,web-creative
+```
+
+## Compatibilidad por agente
+
+| Agente | Ruta global (`--global`) | Ruta proyecto (`--project`) | Hooks automáticos | Reglas / Contexto | Skills | MCP Engram |
+|---|---|---|---|---|---|---|
+| **Antigravity** | `~/.gemini/config/` | `.agents/` | Nativo (`hooks.json`, rutas absolutas) | `rules/*.md` | `skills/` | `mcp_config.json` |
+| **Claude Code** | `~/.claude/` | `.claude/` | Nativo (`hook_bridge.py` + `settings.json`) | `rules/*.md` + `CLAUDE.md` | `skills/` | `~/.claude.json` / `.mcp.json` |
+| **Cursor** | `~/.cursor/` | `.cursor/` | — | `rules/*.mdc` (`alwaysApply: true`) | `skills/` | `mcp.json` |
+| **Codex** | `~/.codex/` | `.codex/` + raíz | — | `AGENTS.md` | `skills/` | `config.toml` (`[mcp_servers.engram]`) |
+| **OpenCode** | `~/.config/opencode/` | raíz + `.opencode/` | — | `AGENTS.md` | `skills/` | `opencode.json` (`mcp.engram`) |
+| **Freebuff** | `~/.agents/` | `.agents/` + raíz | — | `rules/*.md` + `AGENTS.md` | `skills/` (`/skill:<nombre>`) | `.agents/mcp.json` |
+
+> **Nota sobre Freebuff**: En modo proyecto, Freebuff lee `.agents/mcp.json` mientras que Antigravity lee `.agents/mcp_config.json`, así que ambos conviven sin colisiones. La primera vez que abras un repo con `.agents/mcp.json`, Freebuff mostrará un aviso de confianza (*trust prompt*) antes de arrancar servidores MCP. `AGENTS.md` tiene prioridad sobre `CLAUDE.md`.
+
+## Qué incluye
+
+### 1. Hooks deterministas (`hooks/`)
+Escritos en **Python 3.9+ solo con librería estándar** y vinculados a rutas absolutas al instalarse (evita errores en subdirectorios y *shadowing* desde repos no confiables):
+- **`pre_tool_guard.py` (`PreToolUse`)**:
+  - Bloquea (`deny`) escritura directa en `.env` reales (permite `.env.example`/`.sample`/`.template`/`.dist`).
+  - Bloquea secretos de alta confianza (claves PEM, tokens GitHub, AWS `AKIA`, Google `AIza`, OpenAI/Stripe live, Slack, JWT `HASS_TOKEN`) sin imprimir el secreto.
+  - Bloquea comandos destructivos (`rm -rf /`, `~`, `.`, `..`, `mkfs`, `dd of=/dev/`, fork bombs, `curl/wget | sh`) y `git push --force` directo sobre `main`/`master`.
+  - Pide confirmación (`force_ask`) en `git commit`/`push` a `main`/`master`, `--no-verify`, `git reset --hard`, `git clean -f` y SQL `DROP`/`TRUNCATE`.
+- **`session_context.py` (`SessionStart`)**: Inyecta contexto compacto (<3.800 bytes UTF-8) con rama, `git status`, últimos commits, stack detectado, `.planning/STATE.md`, observaciones recientes de Engram (solo lectura `?mode=ro`) y detector semi-automático de patrones repetidos (`revision_count >= 2` / `duplicate_count >= 2`).
+- **`stop_verify_gate.py` (`Stop`)**: Exige ejecutar `scripts/verify.sh` (comprobando el hash del estado en `.git/.verify_last_run`) o los checks auto-detectados del stack (ignorando el script por defecto de `npm init`), y exige `mem_save` en Engram tras editar código, con aislamiento por turno `USER_INPUT`.
+- **Control en tiempo de ejecución**: define `HARNESS_HOOKS_ENABLED=0` para desactivar temporalmente los hooks sin editar ninguna configuración.
+
+### 2. Reglas (`rules/`)
+- `engram-mandatory.md`: lectura previa (`mem_search`) y guardado obligatorio (`mem_save`) sin secretos.
+- `gsd-auto.md`: enrutado automático de GSD según el alcance real de la tarea.
+- `engineering-standards.md`: seguridad, flujo en 3 fases, tipado estricto, idempotencia y los 4 estados UI + ARIA.
+
+### 3. Dependencias, GSD, Skills y MCPs
+- **`scripts/install-deps.sh`**: comprueba/instala `git`, `python3` (≥ 3.9), `node`/`npm`/`npx`, `sqlite3`, `jq`, **Engram** (`brew install gentleman-programming/tap/engram` o `go install`), CLI de **Freebuff** (`npm install -g freebuff`) y opcionales de perfil `full` (`ffmpeg`, `yt-dlp`, `gh`).
+- **`scripts/install-skills.sh` + `skills/manifest.json`**:
+  - **Bundled (offline)**: `gauntlet-loop` (`CC-BY-4.0`) y `deep-research` (`Apache-2.0`).
+  - **GSD**: ejecuta `npx --yes get-shit-done-cc@latest` con `--with-gsd`.
+  - **Packs del catálogo**: `core`, `web-creative`, `video-motion`, `automation`, `security-re` y `cloud-workspace`.
+  - **Copia local opcional**: `--from-local <dir>` para replicar skills ya instaladas en tu máquina.
+- **`mcp/mcp_config.template.json` + `.env.example`**: Engram activo por defecto y plantillas opcionales (`context7`, `codegraph`, `home-assistant`, `google-developer-knowledge`, `blender`, `earshot`, `rea`) usando únicamente `${VARIABLE}` de entorno.
+
+## Seguridad e higiene
+
+- **Cero secretos ni rutas personales**: `scripts/check_hygiene.py` analiza el repositorio y falla si detecta tokens, `.env` reales, rutas `/Users/<nombre>/` o `/home/<nombre>/`, JSON inválido, permisos `+x` faltantes o frontmatter YAML incompleto.
+- **Fusiones atómicas con respaldo**: `scripts/config_merge.py` actualiza archivos JSON, TOML y bloques marcados en Markdown de forma idempotente creando respaldos `.bak.<timestamp>` antes de sobrescribir.
+- **`.gitignore` estricto**: ignora `.env*` (salvo `.env.example`), `*.db`, `*.bak.*`, `mcp_config.json`, `.mcp.json`, `.blind-staging/`, `.gauntlet/`, cachés de Python/Node y archivos del sistema.
+
+## Verificación y diagnóstico
+
+```bash
+# Puerta completa: sintaxis (Python + Bash), higiene y todos los tests unitarios e integración
+bash scripts/verify.sh
+
+# Diagnóstico de binarios y configuración instalada en los 6 agentes (añade --json para CI)
+bash scripts/doctor.sh --agent all
+bash scripts/doctor.sh --agent freebuff --project /ruta/a/tu-repo
+```
+
+Para activar la puerta de verificación en cualquier otro proyecto:
+
+```bash
+cp hooks/verify.template.sh /ruta/a/tu-repo/scripts/verify.sh
+chmod +x /ruta/a/tu-repo/scripts/verify.sh
+```
+
+## Subir a GitHub
+
+El repositorio se entrega inicializado con Git en la rama `main` y sin remoto configurado:
+
+```bash
+git remote add origin https://github.com/<tu-usuario>/<tu-repo>.git
+git push -u origin main
+```
+
+## Solución de problemas
+
+- **`engram` no encontrado**: instala con `brew install gentleman-programming/tap/engram` o `go install github.com/Gentleman-Programming/engram/cmd/engram@latest` y vuelve a lanzar `bash install.sh --agent all`.
+- **Hooks bloqueando un comando legítimo puntual**: revisa el motivo devuelto; si necesitas omitirlos temporalmente en una sesión concreta usa `HARNESS_HOOKS_ENABLED=0`.
+- **Freebuff no carga los MCP**: acepta el *trust prompt* al abrir el repositorio y comprueba `.agents/mcp.json` con `bash scripts/doctor.sh --agent freebuff --project .`.
+
+## Licencias y atribución
+
+- Código original del harness (`hooks/`, `adapters/`, `scripts/`, `rules/`): **MIT** ([LICENSE](LICENSE)).
+- `skills/bundled/gauntlet-loop`: **CC-BY-4.0** (técnica original de Matt Shumer; empaquetado Claude Code por RoboNuggets).
+- `skills/bundled/deep-research`: **Apache-2.0**.
+- **Engram**: `Gentleman-Programming/engram`.
+- **GSD**: `get-shit-done-cc`.
+- Referencia de evaluación `/gauntlet-loop`: `affaan-m/everything-claude-code`.
