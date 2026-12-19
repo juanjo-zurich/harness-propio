@@ -3,20 +3,21 @@
 Este repositorio replica un harness portátil para **Antigravity, Claude Code, Cursor, Codex, OpenCode y Freebuff** con:
 
 > **Protocolo obligatorio al empezar (Cursor, Codex, OpenCode, Freebuff y todos los agentes):**
-> - Si existe `.planning/STATE.md`: léelo primero (o ejecuta `/gsd-progress`) antes de editar código; al ejecutar una fase, sigue `gsd-plan-phase` → `gsd-execute-phase` → `gsd-verify-work` delegando en un subagente verificador de contexto fresco (si el agente soporta subagentes) y actualiza `.planning/STATE.md` al cerrar.
-> - Si NO existe `.planning/` y el encargo es grande/multi-módulo (salvo `/gauntlet-loop` explícito): activa GSD (`gsd-new-project` / `gsd-map-codebase`) antes de implementar.
+> - Si existe `docs/designs/`: lee los diseños relevantes antes de editar y ejecuta `/egm:egm-drift-report` tras cambios grandes.
+> - Si NO existe `docs/designs/` y el encargo es grande/multi-módulo (≥ 4 archivos, salvo `/gauntlet-loop` explícito): activa **EGM (`google/elephant-goldfish-model`)** siguiendo **Elephant → Goldfish → Humano** (`/egm:egm-brainstorm` → `/egm:egm-draft` → `/egm:egm-review` → `/egm:egm-resolve` → `docs/designs/`).
+> - En agentes sin subagentes frescos (Freebuff), **no** simules una revisión Goldfish en el mismo hilo: ejecuta auto-auditoría + `scripts/verify.sh` + `git_pre_commit.py` o lanza `/egm-review` desde Antigravity, Claude Code o Codex.
 
 1. **Seguridad y secretos**: Prohibido escribir claves API, tokens, contraseñas o archivos `.env` reales en código o Git. Usa variables de entorno y plantillas `.env.example`.
 2. **Memoria persistente (`engram` MCP)**:
    - Al iniciar tareas técnicas, consulta contexto previo con `mem_search` o `mem_context`.
    - Antes de cerrar cambios, decisiones o bugs resueltos, guarda un resumen conciso con `mem_save` (sin secretos).
-3. **Flujo GSD automático**:
-   - Preguntas o análisis sin edición: responde directamente sin crear `.planning/`.
+3. **Flujo EGM automático (`google/elephant-goldfish-model`)**:
+   - Preguntas o análisis sin edición: responde directamente sin crear artefactos de diseño.
    - Cambios puntuales (1–3 archivos): aplica cambios mínimos y verifica.
-   - Proyectos nuevos o cambios grandes multi-módulo: activa GSD (`gsd-new-project`, `gsd-map-codebase` / `gsd-plan-phase`), crea `scripts/verify.sh` desde `hooks/verify.template.sh` y cierra cada fase con subagente verificador independiente (en Freebuff: auto-auditoría + `scripts/verify.sh`).
+   - Features nuevas o refactors multi-módulo (≥ 4 archivos): sigue `/egm:egm-brainstorm` → `/egm:egm-draft` → `/egm:egm-review` (revisores Goldfish sin historial previo) → `/egm:egm-resolve` → `docs/designs/`, y crea `scripts/verify.sh` desde `hooks/verify.template.sh` en proyectos nuevos.
 4. **Hooks y verificación**:
    - `PreToolUse`: bloquea secretos, `.env`, comandos destructivos y `git push --force` a `main`/`master`; pide confirmación en `--no-verify`, `reset --hard`, `clean -f` y SQL destructivo.
-   - `SessionStart`: inyecta contexto compacto (<3.800 bytes) con estado git, GSD, hints del stack y memoria Engram.
+   - `SessionStart`: inyecta contexto compacto (<3.800 bytes) con estado git, estado EGM (`docs/designs/`), hints del stack y memoria Engram.
    - `Stop`: exige ejecutar `scripts/verify.sh` (o los checks del stack) y `mem_save` cuando hubo cambios de código.
    - Control en tiempo de ejecución: `HARNESS_HOOKS_ENABLED=0` desactiva los hooks temporalmente sin editar la configuración.
 5. **Estándares de entrega**:

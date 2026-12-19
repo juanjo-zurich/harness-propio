@@ -68,22 +68,38 @@ def valid_json(path: Path) -> bool:
         return False
 
 
-def has_gsd_skills(skills_dir: Path, extra_dirs: tuple[Path, ...] = ()) -> bool:
-    if skills_dir.is_dir():
-        for entry in skills_dir.iterdir():
-            if entry.is_dir() and entry.name.startswith("gsd-"):
-                return True
-    for extra in extra_dirs:
-        if extra.is_dir() and any(extra.iterdir()):
-            return True
-    return False
+def _is_valid_egm_bundle(plugin_dir: Path) -> bool:
+    return (
+        (plugin_dir / "plugin.json").is_file()
+        and (plugin_dir / "agents").is_dir()
+        and (plugin_dir / "skills" / "egm-review" / "SKILL.md").is_file()
+    )
 
 
-def check_gsd_for_agent(ag: str, skills_dir: Path, extra_dirs: tuple[Path, ...] = ()) -> None:
-    if has_gsd_skills(skills_dir, extra_dirs):
-        add_check(ag, "gsd", "ok", f"skills gsd-* detectadas en {skills_dir}")
+def _find_egm_bundle(base: Path, skills_dir: Path) -> Path | None:
+    direct = base / "plugins" / "egm"
+    if _is_valid_egm_bundle(direct):
+        return direct
+    review_skill = skills_dir / "egm-review" / "SKILL.md"
+    if review_skill.is_file():
+        resolved_root = review_skill.resolve().parent.parent.parent
+        if _is_valid_egm_bundle(resolved_root):
+            return resolved_root
+    plugins_root = base / "plugins"
+    if plugins_root.is_dir():
+        for match in sorted(plugins_root.rglob("plugin.json")):
+            if match.parent.name == "egm" or "elephant-goldfish-model" in str(match.parent):
+                if _is_valid_egm_bundle(match.parent):
+                    return match.parent
+    return None
+
+
+def check_egm_for_agent(ag: str, base: Path, skills_dir: Path) -> None:
+    found = _find_egm_bundle(base, skills_dir)
+    if found is not None:
+        add_check(ag, "egm", "ok", f"plugin completo EGM detectado en {found}")
     else:
-        add_check(ag, "gsd", "warning", f"skills gsd-* no detectadas; ejecuta: bash install.sh --agent {ag} --with-gsd")
+        add_check(ag, "egm", "warning", f"plugin EGM completo no detectado; ejecuta: bash install.sh --agent {ag} --with-egm")
 
 # 1. Core binaries
 for bin_name, required in (("git", True), ("python3", True), ("node", False), ("npx", False), ("sqlite3", False), ("jq", False)):
@@ -114,25 +130,13 @@ for ag in targets:
         h_json = base / "hooks.json"
         add_check("antigravity", "hooks.json", "ok" if valid_json(h_json) else "missing", str(h_json))
         add_check("antigravity", "rules", "ok" if (base / "rules" / "engram-mandatory.md").is_file() else "missing", str(base / "rules"))
-        check_gsd_for_agent("antigravity", base / "skills")
-        gsd_refs = base / "skills" / "gsd-help" / "references" / "get-shit-done"
-        gsd_cfg = home / ".gemini" / "config" / "get-shit-done"
-        gsd_blocked = home / ".gemini" / "antigravity" / "get-shit-done"
-        if gsd_refs.is_dir():
-            add_check("antigravity", "gsd-workflows", "ok", str(gsd_refs))
-        elif gsd_cfg.is_dir() or gsd_blocked.is_dir():
-            add_check(
-                "antigravity",
-                "gsd-workflows",
-                "warning",
-                f"workflows GSD fuera de skills/references (bloqueados por Antigravity); ejecuta: bash scripts/install-skills.sh --dest {base / 'skills'} --agent antigravity --pack none",
-            )
+        check_egm_for_agent("antigravity", base, base / "skills")
     elif ag == "claude":
         base = (proj / ".claude") if proj else (home / ".claude")
         s_json = base / "settings.json"
         add_check("claude", "settings.json", "ok" if valid_json(s_json) else "missing", str(s_json))
         add_check("claude", "hook_bridge.py", "ok" if (base / "hooks" / "hook_bridge.py").is_file() else "missing", str(base / "hooks" / "hook_bridge.py"))
-        check_gsd_for_agent("claude", base / "skills", (base / "commands" / "gsd",))
+        check_egm_for_agent("claude", base, base / "skills")
     elif ag == "cursor":
         base = (proj / ".cursor") if proj else (home / ".cursor")
         m_json = base / "mcp.json"
@@ -141,7 +145,7 @@ for ag in targets:
         add_check("cursor", "rules/*.mdc", "ok" if rules_ok else "missing", str(base / "rules"))
         add_check("cursor", "hooks.json", "ok" if valid_json(h_json) else "missing", str(h_json))
         add_check("cursor", "mcp.json", "ok" if valid_json(m_json) else "missing", str(m_json))
-        check_gsd_for_agent("cursor", base / "skills")
+        check_egm_for_agent("cursor", base, base / "skills")
     elif ag == "codex":
         codex_dir = (proj / ".codex") if proj else (home / ".codex")
         agents_md = (proj / "AGENTS.md") if proj else (home / ".codex" / "AGENTS.md")
@@ -151,7 +155,7 @@ for ag in targets:
         add_check("codex", "AGENTS.md", "ok" if agents_md.is_file() else "missing", str(agents_md))
         add_check("codex", "hooks.json", "ok" if valid_json(h_json) else "missing", str(h_json))
         add_check("codex", "config.toml", "ok" if cfg_toml.is_file() else "missing", str(cfg_toml))
-        check_gsd_for_agent("codex", skills_dir)
+        check_egm_for_agent("codex", codex_dir, skills_dir)
     elif ag == "opencode":
         agents_md = (proj / "AGENTS.md") if proj else (home / ".config" / "opencode" / "AGENTS.md")
         oc_json = (proj / "opencode.json") if proj else (home / ".config" / "opencode" / "opencode.json")
@@ -161,7 +165,7 @@ for ag in targets:
         add_check("opencode", "AGENTS.md", "ok" if agents_md.is_file() else "missing", str(agents_md))
         add_check("opencode", "opencode.json", "ok" if valid_json(oc_json) else "missing", str(oc_json))
         add_check("opencode", "plugin", "ok" if plugin_js.is_file() else "missing", str(plugin_js))
-        check_gsd_for_agent("opencode", skills_dir)
+        check_egm_for_agent("opencode", oc_data, skills_dir)
     elif ag == "freebuff":
         agents_dir = (proj / ".agents") if proj else (home / ".agents")
         agents_md = (proj / "AGENTS.md") if proj else (home / ".agents" / "AGENTS.md")
@@ -170,7 +174,7 @@ for ag in targets:
         add_check("freebuff", "AGENTS.md", "ok" if agents_md.is_file() else "missing", str(agents_md))
         add_check("freebuff", "mcp.json", "ok" if valid_json(mcp_json) else "missing", str(mcp_json))
         add_check("freebuff", "skills", "ok" if skills_dir.is_dir() else "missing", str(skills_dir))
-        check_gsd_for_agent("freebuff", skills_dir)
+        check_egm_for_agent("freebuff", agents_dir, skills_dir)
 
     state_path = lifecycle.state_file_for(ag, mode, home, proj)
     if state_path.is_file():

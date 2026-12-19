@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# Instala skills propias (bundled), GSD (get-shit-done-cc), catálogo externo o copia local.
-# Uso: bash scripts/install-skills.sh --dest <skills-dir> [--agent <name>] [--profile core|full] [--pack <name>] [--with-gsd] [--propagate-gsd] [--from-local <dir>] [--dry-run]
+# Instala skills propias (bundled), plugin completo Google EGM (elephant-goldfish-model), catálogo externo o copia local.
+# Uso: bash scripts/install-skills.sh --dest <skills-dir> [--agent <name>] [--profile core|full] [--pack <name>] [--with-egm] [--egm-source <dir>] [--from-local <dir>] [--dry-run]
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 MANIFEST="${REPO_ROOT}/skills/manifest.json"
+EGM_REPO_URL="https://github.com/google/elephant-goldfish-model.git"
+EGM_MARKETPLACE="google/elephant-goldfish-model"
 
 DEST=""
 AGENT="antigravity"
 PROFILE="core"
 PACK=""
-WITH_GSD=0
-PROPAGATE_GSD=0
+WITH_EGM=0
+EGM_SOURCE=""
 FROM_LOCAL=""
 DRY_RUN=0
 
@@ -23,12 +25,12 @@ while [[ $# -gt 0 ]]; do
     --agent) AGENT="${2:-antigravity}"; shift 2 ;;
     --profile) PROFILE="${2:-core}"; shift 2 ;;
     --pack) PACK="${2:-}"; shift 2 ;;
-    --with-gsd) WITH_GSD=1; shift ;;
-    --propagate-gsd) PROPAGATE_GSD=1; shift ;;
+    --with-egm) WITH_EGM=1; shift ;;
+    --egm-source) EGM_SOURCE="${2:-}"; shift 2 ;;
     --from-local) FROM_LOCAL="${2:-}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
-      echo "Uso: bash scripts/install-skills.sh --dest <dir> [--agent <name>] [--profile core|full] [--pack <name>] [--with-gsd] [--propagate-gsd] [--from-local <dir>] [--dry-run]"
+      echo "Uso: bash scripts/install-skills.sh --dest <dir> [--agent <name>] [--profile core|full] [--pack <name>] [--with-egm] [--egm-source <dir>] [--from-local <dir>] [--dry-run]"
       exit 0
       ;;
     *)
@@ -51,7 +53,7 @@ run_cmd() {
   fi
 }
 
-echo "[skills] Agente: ${AGENT} | Destino: ${DEST} | Perfil: ${PROFILE} | GSD: ${WITH_GSD} | dry-run=${DRY_RUN}"
+echo "[skills] Agente: ${AGENT} | Destino: ${DEST} | Perfil: ${PROFILE} | EGM: ${WITH_EGM} | dry-run=${DRY_RUN}"
 
 # 1. Bundled skills (always installed offline, zero network)
 if [[ -d "${REPO_ROOT}/skills/bundled" ]]; then
@@ -92,140 +94,138 @@ if [[ -n "${FROM_LOCAL}" ]]; then
   fi
 fi
 
-# 3. GSD suite (get-shit-done-cc)
-relocate_antigravity_gsd() {
-  if [[ "${AGENT}" != "antigravity" ]]; then
-    return 0
-  fi
-  local src_gsd=""
-  if [[ -d "${HOME}/.gemini/antigravity/get-shit-done" ]]; then
-    src_gsd="${HOME}/.gemini/antigravity/get-shit-done"
-  elif [[ -d "${HOME}/.gemini/config/get-shit-done" ]]; then
-    src_gsd="${HOME}/.gemini/config/get-shit-done"
-  fi
-  local dst_gsd="${DEST%/}/gsd-help/references/get-shit-done"
-
-  if [[ -n "${src_gsd}" ]]; then
-    if [[ "${DRY_RUN}" -eq 1 ]]; then
-      echo "[dry-run] copiar ${src_gsd} -> ${dst_gsd} y reescribir rutas GSD en ${DEST}/gsd-*/SKILL.md y ${dst_gsd}/**/*.md"
-    else
-      mkdir -p "${DEST%/}/gsd-help/references"
-      rm -rf "${dst_gsd}"
-      cp -R "${src_gsd}" "${dst_gsd}"
-      echo "[skills] Workflows GSD reubicados a estructura oficial legible por Antigravity: ${dst_gsd}"
+# 3. Google EGM plugin (google/elephant-goldfish-model) — install full plugin bundle, never skills/ alone
+copy_egm_bundle() {
+  local src="$1"
+  local dst="$2"
+  rm -rf "${dst}"
+  mkdir -p "${dst}"
+  local item
+  for item in plugin.json README.md LICENSE skills agents resources docs assets; do
+    if [[ -e "${src}/${item}" ]]; then
+      cp -R "${src}/${item}" "${dst}/${item}"
     fi
-  fi
-  if [[ -d "${dst_gsd}" && -d "${DEST}" ]]; then
-    if [[ "${DRY_RUN}" -eq 1 ]]; then
-      echo "[dry-run] reescribir referencias get-shit-done -> ${dst_gsd}/ en ${DEST}/gsd-*/SKILL.md y ${dst_gsd}/**/*.md"
-    else
-      DEST="${DEST}" DST_GSD="${dst_gsd}" python3 - <<'PY'
-import os
-from pathlib import Path
-
-home = Path.home().resolve()
-dest = Path(os.environ["DEST"]).resolve()
-dst_gsd = Path(os.environ["DST_GSD"]).resolve()
-
-global_skills = (home / ".gemini" / "config" / "skills").resolve()
-if dest == global_skills:
-    new_tilde = "~/.gemini/config/skills/gsd-help/references/get-shit-done/"
-    new_home = "$HOME/.gemini/config/skills/gsd-help/references/get-shit-done/"
-else:
-    prefix = str(dst_gsd).rstrip("/") + "/"
-    new_tilde = prefix
-    new_home = prefix
-
-replacements = (
-    ("~/.gemini/antigravity/get-shit-done/", new_tilde),
-    ("~/.gemini/config/get-shit-done/", new_tilde),
-    ("$HOME/.gemini/antigravity/get-shit-done/", new_home),
-    ("$HOME/.gemini/config/get-shit-done/", new_home),
-)
-
-targets = list(sorted(dest.glob("gsd-*/SKILL.md"))) + list(sorted(dst_gsd.rglob("*.md")))
-updated = 0
-for md_file in targets:
-    if not md_file.is_file():
-        continue
-    text = md_file.read_text(encoding="utf-8", errors="replace")
-    new_text = text
-    for old, new in replacements:
-        if old in new_text:
-            new_text = new_text.replace(old, new)
-    if new_text != text:
-        md_file.write_text(new_text, encoding="utf-8")
-        updated += 1
-if updated:
-    print(f"[skills] Actualizados {updated} archivos Markdown GSD hacia {new_tilde}")
-PY
-    fi
-  fi
+  done
+  echo "[skills] Bundle completo EGM instalado en: ${dst}"
 }
 
-propagate_gsd_skills() {
-  local dest_real
-  if [[ "${DRY_RUN}" -eq 1 ]]; then
-    echo "[dry-run] propagar skills gsd-* disponibles hacia ${DEST}"
+link_egm_skills() {
+  local plugin_dir="$1"
+  local skills_dest="$2"
+  if [[ ! -d "${plugin_dir}/skills" ]]; then
     return 0
   fi
-  mkdir -p "${DEST}"
-  dest_real="$(cd "${DEST}" && pwd)"
-  DEST_REAL="${dest_real}" python3 - <<'PY'
-import os
-import shutil
-from pathlib import Path
-
-home = Path.home()
-dest = Path(os.environ["DEST_REAL"]).resolve()
-candidates = (
-    home / ".gemini" / "config" / "skills",
-    home / ".claude" / "skills",
-    home / ".agents" / "skills",
-    home / ".codex" / "skills",
-    home / ".cursor" / "skills",
-    home / ".config" / "opencode" / "skills",
-)
-
-copied = 0
-for src_root in candidates:
-    if not src_root.is_dir():
-        continue
-    if src_root.resolve() == dest:
-        continue
-    for entry in sorted(src_root.glob("gsd-*")):
-        if not entry.is_dir() or not (entry / "SKILL.md").is_file():
-            continue
-        target = dest / entry.name
-        if target.exists():
-            continue
-        shutil.copytree(entry, target)
-        copied += 1
-
-if copied:
-    print(f"[skills] Propagadas {copied} skills gsd-* hacia {dest}")
-PY
+  mkdir -p "${skills_dest}"
+  local skill_dir name target
+  for skill_dir in "${plugin_dir}/skills/"egm-*; do
+    if [[ -d "${skill_dir}" && -f "${skill_dir}/SKILL.md" ]]; then
+      name="$(basename "${skill_dir}")"
+      target="${skills_dest}/${name}"
+      rm -rf "${target}"
+      ln -s "${skill_dir}" "${target}"
+    fi
+  done
+  echo "[skills] Skills egm-* enlazadas en ${skills_dest} -> ${plugin_dir}/skills/"
 }
 
-if [[ "${WITH_GSD}" -eq 1 ]]; then
-  if command -v npx >/dev/null 2>&1 || [[ "${DRY_RUN}" -eq 1 ]]; then
-    echo "[skills] Ejecutando instalador GSD (get-shit-done-cc@latest) para ${AGENT}..."
-    if [[ "${DRY_RUN}" -eq 1 ]]; then
-      echo "[dry-run] npx --yes get-shit-done-cc@latest  # Selecciona runtime '${AGENT}' si es interactivo"
-    else
-      npx --yes get-shit-done-cc@latest || echo "[skills] AVISO: el instalador de GSD terminó con errores o fue cancelado." >&2
-    fi
-    relocate_antigravity_gsd
-    propagate_gsd_skills
-  else
-    echo "[skills] AVISO: npx no disponible; instala Node.js para instalar GSD." >&2
+ensure_egm_bundle_in() {
+  local dst="$1"
+  local local_egm="${HOME}/.gemini/config/plugins/egm"
+  if [[ -n "${EGM_SOURCE}" && -f "${EGM_SOURCE}/plugin.json" ]]; then
+    copy_egm_bundle "${EGM_SOURCE}" "${dst}"
+    return 0
   fi
-elif [[ "${AGENT}" == "antigravity" ]]; then
-  relocate_antigravity_gsd
-fi
+  if [[ -f "${local_egm}/plugin.json" && "$(cd "${local_egm}" && pwd)" != "${dst}" ]]; then
+    copy_egm_bundle "${local_egm}" "${dst}"
+    return 0
+  fi
+  if command -v git >/dev/null 2>&1; then
+    local tmp_clone
+    tmp_clone="$(mktemp -d)"
+    if git clone --depth 1 "${EGM_REPO_URL}" "${tmp_clone}/egm" >/dev/null 2>&1; then
+      copy_egm_bundle "${tmp_clone}/egm" "${dst}"
+      rm -rf "${tmp_clone}"
+      return 0
+    fi
+    rm -rf "${tmp_clone}"
+    echo "[skills] AVISO: no se pudo clonar ${EGM_REPO_URL}; instala EGM manualmente." >&2
+    return 1
+  fi
+  echo "[skills] AVISO: git no disponible para instalar EGM desde ${EGM_REPO_URL}." >&2
+  return 1
+}
 
-if [[ "${PROPAGATE_GSD}" -eq 1 && "${WITH_GSD}" -eq 0 ]]; then
-  propagate_gsd_skills
+install_egm_plugin() {
+  local base_dir plugin_dir
+  base_dir="$(dirname "${DEST%/}")"
+  plugin_dir="${base_dir}/plugins/egm"
+
+  case "${AGENT}" in
+    antigravity)
+      if [[ "${DRY_RUN}" -eq 1 ]]; then
+        echo "[dry-run] instalar plugin completo EGM (google/elephant-goldfish-model) -> ${plugin_dir} (o vía agy plugin install)"
+        return 0
+      fi
+      if [[ -n "${EGM_SOURCE}" && -f "${EGM_SOURCE}/plugin.json" ]]; then
+        copy_egm_bundle "${EGM_SOURCE}" "${plugin_dir}"
+      elif command -v agy >/dev/null 2>&1 && [[ "${plugin_dir}" == "${HOME}/.gemini/config/plugins/egm" ]]; then
+        agy plugin install "https://github.com/${EGM_MARKETPLACE}" || true
+        if [[ ! -f "${plugin_dir}/plugin.json" ]]; then
+          ensure_egm_bundle_in "${plugin_dir}" || true
+        fi
+      else
+        ensure_egm_bundle_in "${plugin_dir}" || true
+      fi
+      ;;
+    claude)
+      if [[ "${DRY_RUN}" -eq 1 ]]; then
+        echo "[dry-run] claude plugin marketplace add ${EGM_MARKETPLACE} && claude plugin install egm@egm"
+        echo "[dry-run] fallback bundle completo EGM -> ${plugin_dir}"
+        return 0
+      fi
+      if [[ -n "${EGM_SOURCE}" && -f "${EGM_SOURCE}/plugin.json" ]]; then
+        copy_egm_bundle "${EGM_SOURCE}" "${plugin_dir}"
+      elif command -v claude >/dev/null 2>&1; then
+        claude plugin marketplace add "${EGM_MARKETPLACE}" || echo "[skills] AVISO: error añadiendo marketplace EGM en Claude Code." >&2
+        claude plugin install egm@egm || echo "[skills] AVISO: error instalando egm@egm en Claude Code." >&2
+      else
+        ensure_egm_bundle_in "${plugin_dir}" || true
+        echo "[skills] Sugerencia Claude Code: claude plugin marketplace add ${EGM_MARKETPLACE} && claude plugin install egm@egm"
+      fi
+      ;;
+    codex)
+      if [[ "${DRY_RUN}" -eq 1 ]]; then
+        echo "[dry-run] codex plugin marketplace add ${EGM_MARKETPLACE} && codex plugin add egm@egm"
+        echo "[dry-run] fallback bundle completo EGM -> ${plugin_dir}"
+        return 0
+      fi
+      if [[ -n "${EGM_SOURCE}" && -f "${EGM_SOURCE}/plugin.json" ]]; then
+        copy_egm_bundle "${EGM_SOURCE}" "${plugin_dir}"
+      elif command -v codex >/dev/null 2>&1; then
+        codex plugin marketplace add "${EGM_MARKETPLACE}" || echo "[skills] AVISO: error añadiendo marketplace EGM en Codex." >&2
+        codex plugin add egm@egm || echo "[skills] AVISO: error instalando egm@egm en Codex." >&2
+      else
+        ensure_egm_bundle_in "${plugin_dir}" || true
+        echo "[skills] Sugerencia Codex CLI: codex plugin marketplace add ${EGM_MARKETPLACE} && codex plugin add egm@egm"
+      fi
+      ;;
+    cursor|opencode|freebuff)
+      if [[ "${DRY_RUN}" -eq 1 ]]; then
+        echo "[dry-run] instalar bundle completo EGM -> ${plugin_dir} y enlazar skills/egm-* -> ${DEST}"
+        return 0
+      fi
+      if ensure_egm_bundle_in "${plugin_dir}"; then
+        link_egm_skills "${plugin_dir}" "${DEST}"
+      fi
+      if [[ "${AGENT}" == "freebuff" ]]; then
+        echo "[skills] Nota Freebuff: las revisiones Goldfish requieren subagentes en contexto fresco; usa /egm-review desde Antigravity, Claude Code o Codex."
+      fi
+      ;;
+  esac
+}
+
+if [[ "${WITH_EGM}" -eq 1 ]]; then
+  install_egm_plugin
 fi
 
 # 4. External skills declared in skills/manifest.json

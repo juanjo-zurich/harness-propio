@@ -4,7 +4,7 @@
 
 Harness portátil, ligero y listo para GitHub que replica la configuración completa de Antigravity para **6 agentes de programación con IA**: **Antigravity**, **Claude Code**, **Cursor**, **Codex**, **OpenCode** y **Freebuff**.
 
-Incluye hooks deterministas de seguridad y verificación en Python estándar (cero dependencias externas), memoria persistente **Engram** (SQLite + FTS5 vía MCP), flujo **GSD** (*Get Shit Done*), catálogo completo de skills, plantillas MCP sin secretos, diagnóstico (`doctor.sh`), escáner de higiene y suite de pruebas automatizadas.
+Incluye hooks deterministas de seguridad y verificación en Python estándar (cero dependencias externas), memoria persistente **Engram** (SQLite + FTS5 vía MCP), **Google EGM** (*Elephant-Goldfish Model*, `google/elephant-goldfish-model`), catálogo completo de skills, plantillas MCP sin secretos, diagnóstico (`doctor.sh`), escáner de higiene y suite de pruebas automatizadas.
 
 ## Arquitectura
 
@@ -12,7 +12,7 @@ Incluye hooks deterministas de seguridad y verificación en Python estándar (ce
 flowchart LR
     U["Usuario / Repositorio"] --> I["install.sh (idempotente)"]
     I --> D["scripts/install-deps.sh\ngit, python3, node, sqlite3, jq, Engram, Freebuff"]
-    I --> S["scripts/install-skills.sh\nskills bundled + GSD + catálogo manifest.json"]
+    I --> S["scripts/install-skills.sh\nskills bundled + EGM plugin + catálogo manifest.json"]
     I --> A["Adapters (6 agentes)"]
     A --> AG["Antigravity\n~/.gemini/config | .agents/"]
     A --> CC["Claude Code\n~/.claude | .claude/"]
@@ -32,7 +32,7 @@ Previsualiza todo sin modificar ningún archivo:
 bash install.sh --all --profile full --dry-run
 ```
 
-Instala el harness completo en los **6 agentes** (dependencias, Engram, GSD, skills y MCPs):
+Instala el harness completo en los **6 agentes** (dependencias, Engram, EGM, skills y MCPs):
 
 ```bash
 bash install.sh --all --profile full --verify
@@ -44,8 +44,8 @@ Otros usos frecuentes:
 # Solo Antigravity global (por defecto)
 bash install.sh
 
-# Solo Freebuff + dependencias + CLI freebuff + Engram + skills
-bash install.sh --agent freebuff --with-deps --with-gsd
+# Solo Freebuff + dependencias + CLI freebuff + Engram + bundle EGM + skills
+bash install.sh --agent freebuff --with-deps --with-egm
 
 # Instalar los 6 agentes en un proyecto concreto (coexisten sin colisiones)
 bash install.sh --agent all --project /ruta/a/tu-repo
@@ -81,9 +81,9 @@ bash install.sh --uninstall --agent claude --restore-backup
 | **OpenCode** | `~/.config/opencode/` | raíz + `.opencode/` | Plugin JS (`plugins/harness-propio.js`) | `AGENTS.md` | `skills/` | `opencode.json` (`mcp.engram`) |
 | **Freebuff** | `~/.agents/` | `.agents/` + raíz | Git pre-commit universal (`.githooks/pre-commit`) | `rules/*.md` + `AGENTS.md` | `skills/` (`/skill:<nombre>`) | `.agents/mcp.json` |
 
-> **Cumplimiento universal de GSD y secretos**: En modo `--project`, `install.sh` activa además `.githooks/pre-commit` (`hooks/git_pre_commit.py`) mediante `core.hooksPath`, bloqueando `.env`/secretos y exigiendo actualizar `.planning/STATE.md` (o iniciar GSD al commitear ≥ `HARNESS_GSD_MIN_FILES` archivos, defecto `4`) sin importar qué agente haga el commit (incluido **Freebuff**). Excepción puntual de GSD: `HARNESS_GSD_ENFORCE=0 git commit ...`.
+> **Cumplimiento universal de EGM y secretos**: En modo `--project`, `install.sh` activa además `.githooks/pre-commit` (`hooks/git_pre_commit.py`) mediante `core.hooksPath`, bloqueando `.env`/secretos y exigiendo especificación EGM (`docs/designs/`) al commitear ≥ `HARNESS_EGM_MIN_FILES` archivos de código (defecto `4`) sin importar qué agente haga el commit (incluido **Freebuff**). Excepción puntual de EGM: `HARNESS_EGM_ENFORCE=0 git commit ...`.
 >
-> **GSD por defecto y workflows legibles**: `install.sh` instala GSD por defecto (`--no-gsd` para omitirlo) y reubica automáticamente los workflows de Antigravity a `~/.gemini/config/skills/gsd-help/references/get-shit-done/` (estructura oficial legible por Antigravity).
+> **EGM por defecto (plugin completo)**: `install.sh` instala el plugin completo `google/elephant-goldfish-model` (`skills/` + `agents/` + `resources/`) por defecto (`--no-egm` para omitirlo). Las revisiones **Goldfish** requieren subagentes en contexto fresco (Antigravity, Claude Code y Codex); en Freebuff se enlazan las skills `egm-*` pero `/egm-review` debe lanzarse desde un agente con subagentes aislados.
 >
 > **Nota sobre Freebuff**: En modo proyecto, Freebuff lee `.agents/mcp.json` mientras que Antigravity lee `.agents/mcp_config.json`, así que ambos conviven sin colisiones. La primera vez que abras un repo con `.agents/mcp.json`, Freebuff mostrará un aviso de confianza (*trust prompt*) antes de arrancar servidores MCP. `AGENTS.md` tiene prioridad sobre `CLAUDE.md`.
 
@@ -96,24 +96,24 @@ Escritos en **Python 3.9+ solo con librería estándar** y vinculados a rutas ab
   - Bloquea secretos de alta confianza (claves PEM, tokens GitHub, AWS `AKIA`, Google `AIza`, OpenAI/Stripe live, Slack, JWT `HASS_TOKEN`) sin imprimir el secreto.
   - Bloquea comandos destructivos (`rm -rf /`, `~`, `.`, `..`, `mkfs`, `dd of=/dev/`, fork bombs, `curl/wget | sh`) y `git push --force` directo sobre `main`/`master`.
   - Pide confirmación (`force_ask`) en `git commit`/`push` a `main`/`master`, `--no-verify`, `git reset --hard`, `git clean -f` y SQL `DROP`/`TRUNCATE`.
-- **`session_context.py` (`SessionStart`)**: Inyecta contexto compacto (<3.800 bytes UTF-8) con rama, `git status`, últimos commits, stack detectado, `.planning/STATE.md`, observaciones recientes de Engram (solo lectura `?mode=ro`) y detector semi-automático de patrones repetidos (`revision_count >= 2` / `duplicate_count >= 2`).
+- **`session_context.py` (`SessionStart`)**: Inyecta contexto compacto (<3.800 bytes UTF-8) con rama, `git status`, últimos commits, stack detectado, estado EGM (`docs/designs/`), observaciones recientes de Engram (solo lectura `?mode=ro`) y detector semi-automático de patrones repetidos (`revision_count >= 2` / `duplicate_count >= 2`).
 - **`stop_verify_gate.py` (`Stop`)**: Exige ejecutar `scripts/verify.sh` (comprobando el hash del estado en `.git/.verify_last_run`) o los checks auto-detectados del stack (ignorando el script por defecto de `npm init`), y exige `mem_save` en Engram tras editar código, con aislamiento por turno `USER_INPUT`.
 - **Control en tiempo de ejecución**: define `HARNESS_HOOKS_ENABLED=0` para desactivar temporalmente los hooks sin editar ninguna configuración.
 
 ### 2. Reglas (`rules/`)
 - `engram-mandatory.md`: lectura previa (`mem_search`) y guardado obligatorio (`mem_save`) sin secretos.
-- `gsd-auto.md`: enrutado automático de GSD según el alcance real de la tarea.
+- `egm-auto.md`: enrutado automático de EGM (*Elephant → Goldfish → Humano*) según el alcance real de la tarea.
 - `engineering-standards.md`: seguridad, flujo en 3 fases, tipado estricto, idempotencia y los 4 estados UI + ARIA.
 
-### 3. Dependencias, GSD, Skills y MCPs
+### 3. Dependencias, EGM, Skills y MCPs
 - **`scripts/install-deps.sh`**: comprueba/instala `git`, `python3` (≥ 3.9), `node`/`npm`/`npx`, `sqlite3`, `jq`, **Engram** (`brew`, `go install` o binario oficial de GitHub Releases con verificación SHA-256 en macOS/Linux), CLI de **Freebuff** (`npm install -g freebuff`) y opcionales de perfil `full` (`ffmpeg`, `yt-dlp`, `gh`).
 - **`scripts/install-skills.sh` + `skills/manifest.json`**:
   - **Bundled (offline)**: `gauntlet-loop` (`CC-BY-4.0`) y `deep-research` (`Apache-2.0`).
-  - **GSD**: ejecuta `npx --yes get-shit-done-cc@latest` con `--with-gsd` y propaga automáticamente las skills `gsd-*` al resto de agentes seleccionados (incluido Freebuff `~/.agents/skills`) mediante `--propagate-gsd`.
+  - **EGM (`google/elephant-goldfish-model`)**: con `--with-egm` (por defecto) instala el plugin completo (`skills/` + `agents/` + `resources/`) vía `agy plugin install` (Antigravity), marketplace nativo (Claude Code / Codex) o bundle + symlinks `skills/egm-*` (Cursor / OpenCode / Freebuff).
   - **Packs del catálogo**: `core`, `web-creative`, `video-motion`, `automation`, `security-re` y `cloud-workspace` (todas las entradas `skills-cli` apuntan a `owner/repo` reales y se instalan de forma no interactiva con `-g -y`).
   - **Copia local opcional**: `--from-local <dir>` para replicar skills ya instaladas en tu máquina.
 - **`mcp/mcp_config.template.json` + `.env.example`**: Engram activo por defecto y plantillas opcionales activables con `--with-optional-mcps <csv|all>` (`context7`, `codegraph`, `home-assistant`, `google-developer-knowledge`, `blender`, `earshot`, `rea`) usando únicamente `${VARIABLE}` de entorno.
-- **Git pre-commit global opcional (`--global-git-hooks`, activo en `--all`)**: instala `~/.githooks/pre-commit` encadenando cualquier hook local `.git/hooks/pre-commit` antes de validar secretos y GSD (`--uninstall` lo limpia si era el último agente global).
+- **Git pre-commit global opcional (`--global-git-hooks`, activo en `--all`)**: instala `~/.githooks/pre-commit` encadenando cualquier hook local `.git/hooks/pre-commit` antes de validar secretos y EGM (`--uninstall` lo limpia si era el último agente global).
 
 ## Seguridad e higiene
 
@@ -160,5 +160,5 @@ git push -u origin main
 - `skills/bundled/gauntlet-loop`: **CC-BY-4.0** (técnica original de Matt Shumer; empaquetado Claude Code por RoboNuggets).
 - `skills/bundled/deep-research`: **Apache-2.0**.
 - **Engram**: `Gentleman-Programming/engram`.
-- **GSD**: `get-shit-done-cc`.
+- **Google EGM (*Elephant-Goldfish Model*)**: `google/elephant-goldfish-model` (**Apache-2.0**).
 - Referencia de evaluación `/gauntlet-loop`: `affaan-m/everything-claude-code`.

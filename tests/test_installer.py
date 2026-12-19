@@ -44,17 +44,17 @@ class TestInstallerAndAdapters(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn("[dry-run]", proc.stdout)
             self.assertIn("[freebuff]", proc.stdout)
-            self.assertIn("get-shit-done-cc@latest", proc.stdout)
+            self.assertIn("elephant-goldfish-model", proc.stdout)
             self.assertIn("freebuff", proc.stdout)
             # Zero files written under fake_home in dry-run mode
             self.assertEqual(list(fake_home.iterdir()), [])
 
-    def test_default_dry_run_includes_gsd(self) -> None:
+    def test_default_dry_run_includes_egm(self) -> None:
         with tempfile.TemporaryDirectory() as home_tmp:
             fake_home = Path(home_tmp)
             proc = self._run_install(["--dry-run"], fake_home)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertIn("get-shit-done-cc@latest", proc.stdout)
+            self.assertIn("elephant-goldfish-model", proc.stdout)
             self.assertEqual(list(fake_home.iterdir()), [])
 
     def test_global_install_all_6_agents_idempotent_and_doctor_passes(self) -> None:
@@ -161,7 +161,7 @@ class TestInstallerAndAdapters(unittest.TestCase):
             proj = Path(proj_tmp)
             subprocess.run(["git", "init", "-b", "main"], cwd=proj, check=True, capture_output=True)
             r = self._run_install(
-                ["--agent", "all", "--project", str(proj), "--pack", "none", "--no-gsd", "--with-mcp"],
+                ["--agent", "all", "--project", str(proj), "--pack", "none", "--no-egm", "--with-mcp"],
                 fake_home,
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -189,18 +189,18 @@ class TestInstallerAndAdapters(unittest.TestCase):
             (demo / "SKILL.md").write_text("---\nname: mi-skill-local\ndescription: Demo\n---\n# Demo\n", encoding="utf-8")
 
             r = self._run_install(
-                ["--agent", "freebuff", "--global", "--pack", "none", "--no-gsd", "--from-local", str(local_skills)],
+                ["--agent", "freebuff", "--global", "--pack", "none", "--no-egm", "--from-local", str(local_skills)],
                 fake_home,
             )
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue((fake_home / ".agents" / "skills" / "mi-skill-local" / "SKILL.md").is_file())
 
-    def test_doctor_reports_gsd_warning_then_ok_when_gsd_skill_present(self) -> None:
+    def test_doctor_reports_egm_warning_then_ok_when_egm_plugin_present(self) -> None:
         with tempfile.TemporaryDirectory() as home_tmp:
             fake_home = Path(home_tmp)
             inst = self._run_install(["--agent", "freebuff", "--global", "--no-skills", "--with-mcp"], fake_home)
             self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
-            self.assertIn("[install] AVISO GSD:", inst.stdout)
+            self.assertIn("[install] AVISO EGM:", inst.stdout)
 
             env = os.environ.copy()
             env["HOME"] = str(fake_home)
@@ -213,13 +213,16 @@ class TestInstallerAndAdapters(unittest.TestCase):
             )
             self.assertEqual(doc1.returncode, 0, doc1.stdout + doc1.stderr)
             checks1 = json.loads(doc1.stdout)["checks"]
-            gsd1 = next(c for c in checks1 if c["category"] == "freebuff" and c["name"] == "gsd")
-            self.assertEqual(gsd1["status"], "warning")
-            self.assertIn("--with-gsd", gsd1["detail"])
+            egm1 = next(c for c in checks1 if c["category"] == "freebuff" and c["name"] == "egm")
+            self.assertEqual(egm1["status"], "warning")
+            self.assertIn("--with-egm", egm1["detail"])
 
-            gsd_skill = fake_home / ".agents" / "skills" / "gsd-progress"
-            gsd_skill.mkdir(parents=True)
-            (gsd_skill / "SKILL.md").write_text("---\nname: gsd-progress\ndescription: Progress\n---\n", encoding="utf-8")
+            egm_dir = fake_home / ".agents" / "plugins" / "egm"
+            (egm_dir / "agents").mkdir(parents=True)
+            (egm_dir / "skills" / "egm-review").mkdir(parents=True)
+            (egm_dir / "plugin.json").write_text('{"name":"egm"}\n', encoding="utf-8")
+            (egm_dir / "agents" / "design_critic.md").write_text("---\nname: egm-design\n---\n", encoding="utf-8")
+            (egm_dir / "skills" / "egm-review" / "SKILL.md").write_text("---\nname: egm-review\ndescription: Review\n---\n", encoding="utf-8")
 
             doc2 = subprocess.run(
                 ["bash", str(DOCTOR_SH), "--agent", "freebuff", "--json"],
@@ -230,8 +233,8 @@ class TestInstallerAndAdapters(unittest.TestCase):
             )
             self.assertEqual(doc2.returncode, 0, doc2.stdout + doc2.stderr)
             checks2 = json.loads(doc2.stdout)["checks"]
-            gsd2 = next(c for c in checks2 if c["category"] == "freebuff" and c["name"] == "gsd")
-            self.assertEqual(gsd2["status"], "ok")
+            egm2 = next(c for c in checks2 if c["category"] == "freebuff" and c["name"] == "egm")
+            self.assertEqual(egm2["status"], "ok")
 
     def test_drift_detection_and_update_restores_sync(self) -> None:
         with tempfile.TemporaryDirectory() as home_tmp:
@@ -359,20 +362,52 @@ class TestInstallerAndAdapters(unittest.TestCase):
             self.assertEqual(len(parts), 2, f"Expected owner/repo for {entry.get('id')}: {src}")
             self.assertTrue(parts[0] and parts[1], f"Empty owner or repo in {src}")
 
-    def test_gsd_propagation_copies_gsd_skills_to_freebuff(self) -> None:
-        with tempfile.TemporaryDirectory() as home_tmp:
+    def test_egm_full_plugin_install_and_symlinks_for_antigravity_and_freebuff(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as egm_src_tmp:
             fake_home = Path(home_tmp)
-            src_gsd = fake_home / ".gemini" / "config" / "skills" / "gsd-progress"
-            src_gsd.mkdir(parents=True)
-            (src_gsd / "SKILL.md").write_text("---\nname: gsd-progress\ndescription: Progress\n---\n", encoding="utf-8")
+            egm_src = Path(egm_src_tmp)
+            (egm_src / "agents").mkdir(parents=True)
+            (egm_src / "resources" / "document_standards").mkdir(parents=True)
+            (egm_src / "skills" / "egm-review").mkdir(parents=True)
+            (egm_src / "plugin.json").write_text('{"name":"egm","version":"0.1.1"}\n', encoding="utf-8")
+            (egm_src / "agents" / "design_critic.md").write_text("---\nname: egm-design\n---\n", encoding="utf-8")
+            (egm_src / "resources" / "document_standards" / "std.md").write_text("# Standard\n", encoding="utf-8")
+            (egm_src / "skills" / "egm-review" / "SKILL.md").write_text(
+                "---\nname: egm-review\ndescription: Review\n---\n",
+                encoding="utf-8",
+            )
 
-            inst = self._run_install(["--agent", "freebuff", "--global", "--no-skills", "--with-mcp"], fake_home)
-            self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
-
-            fb_skills = fake_home / ".agents" / "skills"
             env = os.environ.copy()
             env["HOME"] = str(fake_home)
-            prop = subprocess.run(
+
+            # Antigravity installs full bundle into ~/.gemini/config/plugins/egm
+            ag_skills = fake_home / ".gemini" / "config" / "skills"
+            r_ag = subprocess.run(
+                [
+                    "bash",
+                    str(ROOT_DIR / "scripts" / "install-skills.sh"),
+                    "--dest",
+                    str(ag_skills),
+                    "--agent",
+                    "antigravity",
+                    "--pack",
+                    "none",
+                    "--with-egm",
+                    "--egm-source",
+                    str(egm_src),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r_ag.returncode, 0, r_ag.stdout + r_ag.stderr)
+            self.assertTrue((fake_home / ".gemini" / "config" / "plugins" / "egm" / "plugin.json").is_file())
+            self.assertTrue((fake_home / ".gemini" / "config" / "plugins" / "egm" / "agents" / "design_critic.md").is_file())
+
+            # Freebuff installs full bundle into ~/.agents/plugins/egm and symlinks skills/egm-*
+            fb_skills = fake_home / ".agents" / "skills"
+            r_fb = subprocess.run(
                 [
                     "bash",
                     str(ROOT_DIR / "scripts" / "install-skills.sh"),
@@ -382,29 +417,40 @@ class TestInstallerAndAdapters(unittest.TestCase):
                     "freebuff",
                     "--pack",
                     "none",
-                    "--propagate-gsd",
+                    "--with-egm",
+                    "--egm-source",
+                    str(egm_src),
                 ],
                 env=env,
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            self.assertEqual(prop.returncode, 0, prop.stdout + prop.stderr)
-            self.assertTrue((fb_skills / "gsd-progress" / "SKILL.md").is_file())
+            self.assertEqual(r_fb.returncode, 0, r_fb.stdout + r_fb.stderr)
+            self.assertIn("Nota Freebuff", r_fb.stdout)
+            link = fb_skills / "egm-review"
+            self.assertTrue(link.is_symlink(), f"Expected symlink at {link}")
+            self.assertTrue((link / ".." / ".." / "agents" / "design_critic.md").resolve().is_file())
 
             doc = subprocess.run(
+                ["bash", str(DOCTOR_SH), "--agent", "antigravity", "--json"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            ag_egm = next(c for c in json.loads(doc.stdout)["checks"] if c["category"] == "antigravity" and c["name"] == "egm")
+            self.assertEqual(ag_egm["status"], "ok")
+
+            doc_fb = subprocess.run(
                 ["bash", str(DOCTOR_SH), "--agent", "freebuff", "--json"],
                 env=env,
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
-            gsd_check = next(
-                c for c in json.loads(doc.stdout)["checks"]
-                if c["category"] == "freebuff" and c["name"] == "gsd"
-            )
-            self.assertEqual(gsd_check["status"], "ok")
+            fb_egm = next(c for c in json.loads(doc_fb.stdout)["checks"] if c["category"] == "freebuff" and c["name"] == "egm")
+            self.assertEqual(fb_egm["status"], "ok")
 
     def test_global_git_hooks_install_chain_and_uninstall(self) -> None:
         with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as repo_tmp:
@@ -530,89 +576,24 @@ class TestInstallerAndAdapters(unittest.TestCase):
             self.assertEqual(codex_toml2.count("[mcp_servers.context7]"), 1)
             self.assertEqual(codex_toml2.count("[mcp_servers.codegraph]"), 1)
 
-    def test_antigravity_gsd_relocation_moves_workflows_into_skills_references(self) -> None:
-        with tempfile.TemporaryDirectory() as home_tmp:
-            fake_home = Path(home_tmp)
-            wf_src = fake_home / ".gemini" / "antigravity" / "get-shit-done" / "workflows"
-            wf_src.mkdir(parents=True)
-            (wf_src / "execute-phase.md").write_text(
-                "Load @~/.gemini/antigravity/get-shit-done/references/ui.md\n"
-                "Run node $HOME/.gemini/antigravity/get-shit-done/bin/gsd-tools.cjs\n",
-                encoding="utf-8",
-            )
-            skill_dir = fake_home / ".gemini" / "config" / "skills" / "gsd-execute-phase"
-            skill_dir.mkdir(parents=True)
-            (skill_dir / "SKILL.md").write_text(
-                "---\nname: gsd-execute-phase\ndescription: Execute\n---\n"
-                "@~/.gemini/antigravity/get-shit-done/workflows/execute-phase.md\n",
-                encoding="utf-8",
-            )
-
-            env = os.environ.copy()
-            env["HOME"] = str(fake_home)
-            dest = fake_home / ".gemini" / "config" / "skills"
-            proc = subprocess.run(
-                [
-                    "bash",
-                    str(ROOT_DIR / "scripts" / "install-skills.sh"),
-                    "--dest",
-                    str(dest),
-                    "--agent",
-                    "antigravity",
-                    "--pack",
-                    "none",
-                ],
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-
-            moved_wf = dest / "gsd-help" / "references" / "get-shit-done" / "workflows" / "execute-phase.md"
-            self.assertTrue(moved_wf.is_file(), f"Expected relocated workflow at {moved_wf}")
-            wf_text = moved_wf.read_text(encoding="utf-8")
-            self.assertIn("@~/.gemini/config/skills/gsd-help/references/get-shit-done/references/ui.md", wf_text)
-            self.assertIn("$HOME/.gemini/config/skills/gsd-help/references/get-shit-done/bin/gsd-tools.cjs", wf_text)
-            self.assertNotIn("antigravity/get-shit-done", wf_text)
-
-            skill_text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
-            self.assertIn("@~/.gemini/config/skills/gsd-help/references/get-shit-done/workflows/execute-phase.md", skill_text)
-            self.assertNotIn("antigravity/get-shit-done", skill_text)
-
-            # Re-run to verify idempotency (no double-nesting)
-            proc2 = subprocess.run(
-                [
-                    "bash",
-                    str(ROOT_DIR / "scripts" / "install-skills.sh"),
-                    "--dest",
-                    str(dest),
-                    "--agent",
-                    "antigravity",
-                    "--pack",
-                    "none",
-                ],
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
-            self.assertEqual(moved_wf.read_text(encoding="utf-8"), wf_text)
-
-            doc = subprocess.run(
-                ["bash", str(DOCTOR_SH), "--agent", "antigravity", "--json"],
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
-            wf_check = next(
-                c for c in json.loads(doc.stdout)["checks"]
-                if c["category"] == "antigravity" and c["name"] == "gsd-workflows"
-            )
-            self.assertEqual(wf_check["status"], "ok")
+    def test_zero_gsd_references_remain_in_repo(self) -> None:
+        banned = (
+            "get-shit-" + "done",
+            "g" + "sd-auto",
+            ".plan" + "ning/STATE.md",
+            "--with-" + "gsd",
+        )
+        for path in ROOT_DIR.rglob("*"):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(ROOT_DIR).as_posix()
+            if rel.startswith(".git/") or "__pycache__" in rel or rel == "tests/test_installer.py":
+                continue
+            if path.suffix.lower() not in {".py", ".sh", ".md", ".mdc", ".json", ".toml", ".yaml", ".yml", ".js"}:
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            for token in banned:
+                self.assertNotIn(token, text, f"Found stale token '{token}' in {rel}")
 
     def test_github_actions_ci_workflow_valid(self) -> None:
         wf = ROOT_DIR / ".github" / "workflows" / "verify.yml"

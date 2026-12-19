@@ -47,14 +47,18 @@ DOC_BASENAMES = frozenset({"license", "license.md", "license.txt", ".gitignore"}
 GAUNTLET_MARKERS = ("blind_pair.py", "gauntlet-loop")
 
 
-def get_gsd_min_files() -> int:
-    """Returns min distinct edited code files to trigger GSD hint without .planning/ (0 disables)."""
-    raw = os.environ.get("HARNESS_GSD_MIN_FILES", "4").strip()
+def get_egm_min_files() -> int:
+    """Returns min distinct edited code files to trigger EGM hint/drift check (0 disables)."""
+    raw = os.environ.get("HARNESS_EGM_MIN_FILES", "4").strip()
     try:
         val = int(raw)
         return val if val >= 0 else 4
     except ValueError:
         return 4
+
+
+def is_egm_enforce_disabled() -> bool:
+    return os.environ.get("HARNESS_EGM_ENFORCE", "1").strip().lower() in DISABLED_VALUES
 
 
 def hooks_disabled() -> bool:
@@ -134,17 +138,37 @@ def find_verify_script(repo_root: str) -> str | None:
     return None
 
 
-def find_gsd_state_file(repo_root: str) -> str | None:
-    """Returns relative path to .planning/STATE.md if present, else None."""
-    if os.path.isfile(os.path.join(repo_root, ".planning", "STATE.md")):
-        return ".planning/STATE.md"
-    return None
+def has_egm_designs(repo_root: str) -> bool:
+    """Returns True if docs/designs/ contains at least one markdown design file."""
+    designs_dir = Path(repo_root) / "docs" / "designs"
+    return designs_dir.is_dir() and any(designs_dir.glob("*.md"))
 
 
-def is_gsd_state_dirty(repo_root: str) -> bool:
-    """Returns True if .planning/STATE.md has uncommitted modifications or is untracked."""
-    out = _run_git(repo_root, "status", "--porcelain", "--", ".planning/STATE.md")
-    return bool(out and out.strip())
+def has_egm_artifacts(repo_root: str) -> bool:
+    """Returns True if docs/designs/*.md or active EGM drafts exist."""
+    if has_egm_designs(repo_root):
+        return True
+    return any(
+        os.path.isfile(os.path.join(repo_root, name))
+        for name in ("concepts_brief.md", "design_draft.md")
+    )
+
+
+def is_egm_designs_dirty(repo_root: str) -> bool:
+    """Returns True if docs/designs/ or an EGM draft/drift report has uncommitted edits."""
+    out = _run_git(
+        repo_root,
+        "status",
+        "--porcelain",
+        "--",
+        "docs/designs",
+        "concepts_brief.md",
+        "design_draft.md",
+    )
+    if out and out.strip():
+        return True
+    status_all = _run_git(repo_root, "status", "--porcelain", "-uall") or ""
+    return any("_drift_report.md" in line.lower() for line in status_all.splitlines())
 
 
 def _extract_write_path(args: dict[str, Any]) -> str:
@@ -157,9 +181,14 @@ def _extract_write_path(args: dict[str, Any]) -> str:
     return ""
 
 
-def _is_gsd_state_path(path: str) -> bool:
+def _is_egm_doc_path(path: str) -> bool:
     normalized = path.replace("\\", "/").lower().rstrip("/")
-    return normalized == ".planning/state.md" or normalized.endswith("/.planning/state.md")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    base = os.path.basename(normalized)
+    if base in ("concepts_brief.md", "design_draft.md") or base.endswith("_drift_report.md"):
+        return True
+    return normalized.startswith("docs/designs/") or "/docs/designs/" in normalized
 
 
 def detect_stack_verify_commands(repo_root: str) -> list[str]:
@@ -222,9 +251,11 @@ def detect_stack_verify_commands(repo_root: str) -> list[str]:
     return cmds
 
 
-def _is_pure_doc_or_planning(rel_path: str) -> bool:
-    normalized = rel_path.replace("\\", "/").lstrip("./")
-    if normalized.startswith(".planning/"):
+def _is_pure_doc_path(rel_path: str) -> bool:
+    normalized = rel_path.replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    if normalized.lower().startswith("docs/designs/"):
         return True
     basename = os.path.basename(normalized).lower()
     if basename.endswith(".md") or basename in DOC_BASENAMES:
@@ -244,7 +275,7 @@ def _list_modified_code_files(repo_root: str) -> list[str]:
         if " -> " in path_part:
             path_part = path_part.split(" -> ", 1)[1].strip()
         path_part = path_part.strip('"')
-        if path_part and not _is_pure_doc_or_planning(path_part):
+        if path_part and not _is_pure_doc_path(path_part):
             files.append(path_part)
     return files
 
@@ -454,8 +485,8 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
         "turn_edit_idx": -1,
         "last_code_edit_idx": -1,
         "turn_code_edit_idx": -1,
-        "last_gsd_state_idx": -1,
-        "turn_gsd_state_idx": -1,
+        "last_egm_doc_idx": -1,
+        "turn_egm_doc_idx": -1,
         "turn_code_files": set(),
         "all_code_files": set(),
         "is_gauntlet_turn": False,
@@ -489,7 +520,7 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
                     state["has_user_turns"] = True
                     state["turn_edit_idx"] = -1
                     state["turn_code_edit_idx"] = -1
-                    state["turn_gsd_state_idx"] = -1
+                    state["turn_egm_doc_idx"] = -1
                     state["turn_code_files"] = set()
                     state["is_gauntlet_turn"] = False
                     state["turn_verify_idx"] = -1
@@ -506,10 +537,10 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
                         state["last_edit_idx"] = seq
                         state["turn_edit_idx"] = seq
                         write_path = _extract_write_path(args)
-                        if write_path and _is_gsd_state_path(write_path):
-                            state["last_gsd_state_idx"] = seq
-                            state["turn_gsd_state_idx"] = seq
-                        elif not write_path or not _is_pure_doc_or_planning(write_path):
+                        if write_path and _is_egm_doc_path(write_path):
+                            state["last_egm_doc_idx"] = seq
+                            state["turn_egm_doc_idx"] = seq
+                        elif not write_path or not _is_pure_doc_path(write_path):
                             state["last_code_edit_idx"] = seq
                             state["turn_code_edit_idx"] = seq
                             if write_path:
@@ -646,28 +677,10 @@ def evaluate_stop(payload: dict[str, Any]) -> dict[str, str]:
                 "servidor MCP `engram`) con los cambios, decisiones o bugs resueltos (sin secretos)."
             )
 
-    # 3. GSD gate: enforce STATE.md update when .planning/STATE.md exists,
-    #    or prompt GSD activation when editing >= HARNESS_GSD_MIN_FILES without .planning/.
-    gsd_state_rel = find_gsd_state_file(repo_root) if repo_root else None
-    has_planning_dir = bool(repo_root and os.path.isdir(os.path.join(repo_root, ".planning")))
-    if repo_root and gsd_state_rel:
-        if activity["exists"]:
-            if activity["has_user_turns"]:
-                has_code_edit = activity["turn_code_edit_idx"] > -1
-                gsd_updated = activity["turn_gsd_state_idx"] > -1
-            else:
-                has_code_edit = activity["last_code_edit_idx"] > -1
-                gsd_updated = activity["last_gsd_state_idx"] > -1
-            needs_gsd = has_code_edit and not gsd_updated and not is_gsd_state_dirty(repo_root)
-        else:
-            needs_gsd = (newest_code_mtime is not None) and not is_gsd_state_dirty(repo_root)
-        if needs_gsd:
-            reasons.append(
-                "Este repositorio usa GSD (`.planning/STATE.md`) y has editado código: "
-                "actualiza `.planning/STATE.md` (estado, hito o pendientes) antes de cerrar."
-            )
-    elif repo_root and not has_planning_dir:
-        min_files = get_gsd_min_files()
+    # 3. EGM gate: require EGM brainstorming/design for >= HARNESS_EGM_MIN_FILES code files
+    #    without docs/designs/, or drift report/design update when docs/designs/ exists.
+    if repo_root and not is_egm_enforce_disabled():
+        min_files = get_egm_min_files()
         is_gauntlet = (
             activity["is_gauntlet_turn"]
             if (activity["exists"] and activity["has_user_turns"])
@@ -676,16 +689,26 @@ def evaluate_stop(payload: dict[str, Any]) -> dict[str, str]:
         if min_files > 0 and not is_gauntlet:
             if activity["exists"] and activity["has_user_turns"]:
                 edited_count = len(activity["turn_code_files"])
+                egm_updated = activity["turn_egm_doc_idx"] > -1
             elif activity["exists"]:
                 edited_count = len(activity["all_code_files"])
+                egm_updated = activity["last_egm_doc_idx"] > -1
             else:
                 edited_count = len(_list_modified_code_files(repo_root))
+                egm_updated = False
             if edited_count >= min_files:
-                reasons.append(
-                    f"Has editado {edited_count} archivos de código en un repositorio sin `.planning/`: "
-                    "activa GSD (`gsd-new-project` o `gsd-map-codebase`) antes de continuar, o confirma "
-                    "con el usuario si prefieres omitirlo (o usa `HARNESS_GSD_MIN_FILES=0`)."
-                )
+                if not has_egm_artifacts(repo_root):
+                    reasons.append(
+                        f"Has editado {edited_count} archivos de código sin especificación EGM (`docs/designs/`): "
+                        "inicia `/egm:egm-brainstorm` -> `/egm:egm-draft` -> `/egm:egm-review` (revisores Goldfish) "
+                        "para cambios grandes, o confirma con el usuario (`HARNESS_EGM_MIN_FILES=0`)."
+                    )
+                elif not egm_updated and not is_egm_designs_dirty(repo_root):
+                    reasons.append(
+                        f"Este repositorio usa EGM (`docs/designs/`) y has editado {edited_count} archivos de código: "
+                        "ejecuta `/egm:egm-drift-report` o actualiza el diseño en `docs/designs/` "
+                        "(excepción puntual: `HARNESS_EGM_ENFORCE=0`)."
+                    )
 
     if not reasons:
         return {"decision": "allow"}

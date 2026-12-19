@@ -43,12 +43,12 @@
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
     },
     {
-      "id": "gsd-suite",
+      "id": "egm-plugin",
       "pack": "core",
-      "kind": "npx-gsd",
-      "source": "get-shit-done-cc@latest",
-      "description": "Suite GSD (58+ skills gsd-* de planificación por fases y ejecución sin context rot).",
-      "license": "MIT",
+      "kind": "egm-plugin",
+      "source": "https://github.com/google/elephant-goldfish-model",
+      "description": "Google Elephant-Goldfish Model (7 skills egm-* + 10 personas Goldfish + document_standards; se instala el plugin completo).",
+      "license": "Apache-2.0",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
     },
     {

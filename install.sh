@@ -4,7 +4,7 @@
 #
 # Ejemplos:
 #   bash install.sh                                     # Antigravity global (hooks + reglas + skills bundled + Engram MCP)
-#   bash install.sh --all --profile full                # Los 6 agentes + deps + GSD + skills + MCP
+#   bash install.sh --all --profile full                # Los 6 agentes + deps + EGM + skills + MCP
 #   bash install.sh --agent freebuff --with-deps        # Instala Freebuff + Engram + reglas + skills + .agents/mcp.json
 #   bash install.sh --agent all --project /ruta/repo    # Instala los 6 agentes en un proyecto concreto
 #   bash install.sh --all --profile full --dry-run      # Previsualiza todas las acciones sin tocar nada
@@ -31,8 +31,8 @@ PROJECT_DIR=""
 ACTION="install"
 RESTORE_BACKUP=0
 WITH_DEPS=0
-WITH_GSD=1
-EXPLICIT_GSD=0
+WITH_EGM=1
+EXPLICIT_EGM=0
 WITH_SKILLS=1
 WITH_GIT_HOOKS=-1
 GLOBAL_GIT_HOOKS=0
@@ -53,14 +53,14 @@ Opciones:
   --agent <nombre>      antigravity | claude | cursor | codex | opencode | freebuff | all (def: antigravity)
   --global              Instalación global en el directorio de usuario (por defecto)
   --project <ruta>      Instalación por proyecto dentro de <ruta>
-  --all                 Atajo: --agent all --with-deps --with-gsd --with-skills --with-mcp
+  --all                 Atajo: --agent all --with-deps --with-egm --with-skills --with-mcp
   --update              Actualiza los agentes ya instalados (hooks, reglas, plugins y estado; offline-safe)
   --uninstall           Desinstala únicamente archivos/bloques gestionados por harness-propio
   --restore-backup      Con --uninstall, restaura los respaldos .bak.<timestamp> más recientes
   --with-deps           Comprueba e instala dependencias (git, python3, node, sqlite3, jq, Engram, etc.)
-  --with-gsd            Ejecuta el instalador de GSD (npx --yes get-shit-done-cc@latest) [defecto]
-  --no-gsd              Omite la instalación de GSD
-  --with-git-hooks      Instala .githooks/pre-commit (secretos + GSD) en proyectos Git [defecto en --project]
+  --with-egm            Instala el plugin completo Google EGM (google/elephant-goldfish-model) [defecto]
+  --no-egm              Omite la instalación del plugin EGM
+  --with-git-hooks      Instala .githooks/pre-commit (secretos + EGM) en proyectos Git [defecto en --project]
   --global-git-hooks    Instala ~/.githooks/pre-commit global encadenando hooks locales [defecto en --all]
   --no-git-hooks        Omite la instalación de hooks Git (local y global)
   --with-skills         Instala skills bundled y catálogo externo (activado por defecto)
@@ -94,8 +94,8 @@ while [[ $# -gt 0 ]]; do
       AGENT="all"
       EXPLICIT_AGENT=1
       WITH_DEPS=1
-      WITH_GSD=1
-      EXPLICIT_GSD=1
+      WITH_EGM=1
+      EXPLICIT_EGM=1
       WITH_SKILLS=1
       WITH_MCP=1
       if [[ "${EXPLICIT_NO_GIT_HOOKS}" -eq 0 ]]; then GLOBAL_GIT_HOOKS=1; fi
@@ -103,7 +103,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --update)
       ACTION="update"
-      if [[ "${EXPLICIT_GSD}" -eq 0 ]]; then WITH_GSD=0; fi
+      if [[ "${EXPLICIT_EGM}" -eq 0 ]]; then WITH_EGM=0; fi
       shift
       ;;
     --uninstall)
@@ -115,8 +115,8 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --with-deps) WITH_DEPS=1; shift ;;
-    --with-gsd) WITH_GSD=1; EXPLICIT_GSD=1; shift ;;
-    --no-gsd) WITH_GSD=0; EXPLICIT_GSD=1; shift ;;
+    --with-egm) WITH_EGM=1; EXPLICIT_EGM=1; shift ;;
+    --no-egm) WITH_EGM=0; EXPLICIT_EGM=1; shift ;;
     --with-git-hooks) WITH_GIT_HOOKS=1; shift ;;
     --global-git-hooks) GLOBAL_GIT_HOOKS=1; shift ;;
     --no-git-hooks)
@@ -128,7 +128,7 @@ while [[ $# -gt 0 ]]; do
     --with-skills) WITH_SKILLS=1; shift ;;
     --no-skills)
       WITH_SKILLS=0
-      if [[ "${EXPLICIT_GSD}" -eq 0 ]]; then WITH_GSD=0; fi
+      if [[ "${EXPLICIT_EGM}" -eq 0 ]]; then WITH_EGM=0; fi
       shift
       ;;
     --profile) PROFILE="${2:-core}"; shift 2 ;;
@@ -223,7 +223,7 @@ if [[ -z "${ENGRAM_BIN}" ]]; then
   ENGRAM_BIN="engram"
 fi
 
-echo "[install] Agentes: ${AGENTS[*]} | Modo: ${MODE} | Perfil: ${PROFILE} | Deps: ${WITH_DEPS} | GSD: ${WITH_GSD} | Skills: ${WITH_SKILLS} | MCP: ${WITH_MCP} | dry-run: ${DRY_RUN}"
+echo "[install] Agentes: ${AGENTS[*]} | Modo: ${MODE} | Perfil: ${PROFILE} | Deps: ${WITH_DEPS} | EGM: ${WITH_EGM} | Skills: ${WITH_SKILLS} | MCP: ${WITH_MCP} | dry-run: ${DRY_RUN}"
 
 # 1. Dependencies (optional or --all)
 if [[ "${WITH_DEPS}" -eq 1 ]]; then
@@ -288,7 +288,6 @@ resolve_mcp_target() {
   fi
 }
 
-GSD_RAN=0
 for ag in "${AGENTS[@]}"; do
   ad="$(adapter_dir_for "${ag}")"
   bash "${SCRIPT_DIR}/adapters/${ad}/install.sh" \
@@ -317,19 +316,15 @@ for ag in "${AGENTS[@]}"; do
     SKILL_ARGS=(--dest "${DEST_SKILLS}" --agent "${ag}" --profile "${PROFILE}")
     [[ -n "${PACK}" ]] && SKILL_ARGS+=(--pack "${PACK}")
     [[ -n "${FROM_LOCAL}" ]] && SKILL_ARGS+=(--from-local "${FROM_LOCAL}")
-    if [[ "${WITH_GSD}" -eq 1 ]]; then
-      if [[ "${GSD_RAN}" -eq 0 ]]; then
-        SKILL_ARGS+=(--with-gsd)
-        GSD_RAN=1
-      fi
-      SKILL_ARGS+=(--propagate-gsd)
+    if [[ "${WITH_EGM}" -eq 1 ]]; then
+      SKILL_ARGS+=(--with-egm)
     fi
     [[ "${DRY_RUN}" -eq 1 ]] && SKILL_ARGS+=(--dry-run)
     bash "${SCRIPT_DIR}/scripts/install-skills.sh" "${SKILL_ARGS[@]}"
   fi
 done
 
-# 3. Universal Git pre-commit hook (enforces secrets + GSD across ALL 6 agents incl. Freebuff)
+# 3. Universal Git pre-commit hook (enforces secrets + EGM across ALL 6 agents incl. Freebuff)
 if [[ "${MODE}" == "project" && "${WITH_GIT_HOOKS}" -eq 1 && -d "${PROJECT_DIR}/.git" ]]; then
   HOOKS_SRC_DIR="${PROJECT_DIR}/.agents/hooks"
   if [[ ! -f "${HOOKS_SRC_DIR}/git_pre_commit.py" ]]; then
@@ -346,7 +341,7 @@ exec python3 "${HOOKS_SRC_DIR}/git_pre_commit.py"
 EOF
     chmod +x "${PROJECT_DIR}/.githooks/pre-commit"
     git -C "${PROJECT_DIR}" config core.hooksPath .githooks
-    echo "[install] Git pre-commit universal instalado en ${PROJECT_DIR}/.githooks/pre-commit (secretos + GSD para todos los agentes)"
+    echo "[install] Git pre-commit universal instalado en ${PROJECT_DIR}/.githooks/pre-commit (secretos + EGM para todos los agentes)"
   fi
 elif [[ "${MODE}" == "global" && "${GLOBAL_GIT_HOOKS}" -eq 1 ]]; then
   GLOBAL_HOOKS_DIR="${HOME}/.githooks"
@@ -385,8 +380,8 @@ fi
 
 echo ""
 echo "[install] Completado."
-if [[ "${WITH_GSD}" -eq 0 ]]; then
-  echo "[install] AVISO GSD: la regla gsd-auto.md está instalada, pero faltan las skills gsd-* (añade --with-gsd o --all para instalarlas)."
+if [[ "${WITH_EGM}" -eq 0 ]]; then
+  echo "[install] AVISO EGM: la regla egm-auto.md está instalada, pero falta el plugin EGM (añade --with-egm o --all para instalarlo)."
 fi
 echo "[install] Diagnóstico recomendado: bash scripts/doctor.sh --agent ${AGENT}"
 if [[ "${MODE}" == "global" ]]; then

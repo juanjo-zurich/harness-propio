@@ -27,7 +27,7 @@ CURSOR_BRIDGE = ROOT_DIR / "adapters" / "cursor" / "hook_bridge.py"
 GIT_PRE_COMMIT = HOOKS_DIR / "git_pre_commit.py"
 HOOKS_JSON = ROOT_DIR / "hooks.json"
 RULE_ENGRAM = ROOT_DIR / "rules" / "engram-mandatory.md"
-RULE_GSD = ROOT_DIR / "rules" / "gsd-auto.md"
+RULE_EGM = ROOT_DIR / "rules" / "egm-auto.md"
 RULE_STD = ROOT_DIR / "rules" / "engineering-standards.md"
 
 
@@ -289,8 +289,8 @@ class TestSessionContext(unittest.TestCase):
     def test_injects_compact_context_with_markers_and_engram(self) -> None:
         with init_temp_git_repo("feat/context") as tmp, tempfile.TemporaryDirectory() as engram_dir:
             repo = Path(tmp)
-            (repo / ".planning").mkdir()
-            (repo / ".planning" / "STATE.md").write_text("# Estado actual\nFase 2\n", encoding="utf-8")
+            (repo / "docs" / "designs").mkdir(parents=True)
+            (repo / "docs" / "designs" / "auth.md").write_text("# Diseño auth\n", encoding="utf-8")
             (repo / "scripts").mkdir()
             (repo / "scripts" / "verify.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
             (repo / "package.json").write_text("{}\n", encoding="utf-8")
@@ -313,7 +313,7 @@ class TestSessionContext(unittest.TestCase):
             msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
             self.assertIn("feat/context", msg)
             self.assertIn("dirty.txt", msg)
-            self.assertIn(".planning/STATE.md", msg)
+            self.assertIn("docs/designs/", msg)
             self.assertIn("scripts/verify.sh", msg)
             self.assertIn("Usar SQLite WAL", msg)
             self.assertNotIn("No debe salir primero", msg)
@@ -322,8 +322,8 @@ class TestSessionContext(unittest.TestCase):
     def test_truncates_utf8_safely_when_huge(self) -> None:
         with init_temp_git_repo("main") as tmp, tempfile.TemporaryDirectory() as engram_dir:
             repo = Path(tmp)
-            (repo / ".planning").mkdir()
-            (repo / ".planning" / "STATE.md").write_text(("estado ñ 🚀 " * 900) + "\n", encoding="utf-8")
+            (repo / "docs" / "designs").mkdir(parents=True)
+            (repo / "docs" / "designs" / "spec.md").write_text(("diseño ñ 🚀 " * 900) + "\n", encoding="utf-8")
             for idx in range(40):
                 (repo / f"archivo_ñ_{idx}.py").write_text("x = 1\n", encoding="utf-8")
 
@@ -387,7 +387,7 @@ class TestSessionContext(unittest.TestCase):
             self.assertIn("[Sugerencia harness]", msg)
             self.assertIn("Null guard en auth", msg)
 
-    def test_emits_conditional_gsd_hint_only_when_planning_absent(self) -> None:
+    def test_emits_conditional_egm_hint_only_when_designs_absent(self) -> None:
         with init_temp_git_repo("main") as tmp, tempfile.TemporaryDirectory() as engram_dir:
             rc, out, _ = run_hook(
                 SESSION_SCRIPT,
@@ -396,11 +396,13 @@ class TestSessionContext(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
             msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
-            self.assertIn("GSD: sin .planning/", msg)
+            self.assertIn("EGM: sin `docs/designs/`", msg)
             self.assertIn("solo en tareas grandes", msg)
             self.assertLessEqual(len(msg.encode("utf-8")), 3800)
 
-            (Path(tmp) / ".planning").mkdir()
+            designs_dir = Path(tmp) / "docs" / "designs"
+            designs_dir.mkdir(parents=True)
+            (designs_dir / "spec.md").write_text("# Spec\n", encoding="utf-8")
             rc, out, _ = run_hook(
                 SESSION_SCRIPT,
                 {"workspacePaths": [tmp], "cwd": tmp},
@@ -408,8 +410,8 @@ class TestSessionContext(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
             msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
-            self.assertNotIn("GSD: sin .planning/", msg)
-            self.assertIn(".planning/", msg)
+            self.assertNotIn("EGM: sin `docs/designs/`", msg)
+            self.assertIn("1 diseño(s)", msg)
 
     def test_runtime_disable_toggle(self) -> None:
         with init_temp_git_repo("main") as tmp:
@@ -567,27 +569,44 @@ class TestStopVerifyAndEngramGate(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(out, {"decision": "allow"})
 
-    def test_gsd_state_gate_blocks_code_edit_until_state_updated(self) -> None:
-        # 1. Repo with .planning/STATE.md + code edit without updating STATE.md -> blocks.
+    def test_egm_drift_gate_when_designs_exist(self) -> None:
         with init_temp_git_repo() as tmp, tempfile.TemporaryDirectory() as engram_dir:
             repo = Path(tmp)
-            planning = repo / ".planning"
-            planning.mkdir()
-            state_file = planning / "STATE.md"
-            state_file.write_text("# STATE\nInicial\n", encoding="utf-8")
-            subprocess.run(["git", "add", ".planning/STATE.md"], cwd=repo, check=True)
-            subprocess.run(["git", "commit", "-m", "docs: add state"], cwd=repo, check=True, capture_output=True)
+            designs = repo / "docs" / "designs"
+            designs.mkdir(parents=True)
+            design_file = designs / "spec.md"
+            design_file.write_text("# Spec\nInicial\n", encoding="utf-8")
+            subprocess.run(["git", "add", "docs/designs/spec.md"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "docs: add spec"], cwd=repo, check=True, capture_output=True)
 
+            # 1. Small 2-file edit -> allowed even with docs/designs/ present.
+            t_small = write_transcript(
+                Path(engram_dir) / "t_small.jsonl",
+                [
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "small edit"},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/a.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/b.py"'}}]},
+                    {"tool_calls": [{"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}]},
+                ],
+            )
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(t_small)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {"decision": "allow"})
+
+            # 2. Large 4-file edit without updating design/drift report -> asks for egm-drift-report.
             transcript = write_transcript(
                 Path(engram_dir) / "transcript.jsonl",
                 [
-                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "edit"},
-                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/app.py"'}}]},
-                    {
-                        "tool_calls": [
-                            {"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}
-                        ]
-                    },
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "large edit"},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/a.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/b.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/c.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/d.py"'}}]},
+                    {"tool_calls": [{"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}]},
                 ],
             )
             rc, out, _ = run_hook(
@@ -597,22 +616,19 @@ class TestStopVerifyAndEngramGate(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
             self.assertEqual(out.get("decision"), "continue")
-            self.assertIn(".planning/STATE.md", out.get("reason", ""))
+            self.assertIn("egm-drift-report", out.get("reason", ""))
 
-            # 2a. Updating .planning/STATE.md in transcript -> allow.
-            write_transcript(
-                transcript,
-                [
-                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "edit"},
-                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/app.py"'}}]},
-                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{state_file}"'}}]},
-                    {
-                        "tool_calls": [
-                            {"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}
-                        ]
-                    },
-                ],
+            # 3. HARNESS_EGM_ENFORCE=0 bypasses EGM drift gate.
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(transcript)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1", "HARNESS_EGM_ENFORCE": "0"},
             )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {"decision": "allow"})
+
+            # 4. Updating docs/designs/spec.md -> allow.
+            design_file.write_text("# Spec\nActualizado\n", encoding="utf-8")
             rc, out, _ = run_hook(
                 STOP_SCRIPT,
                 {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(transcript)},
@@ -621,74 +637,7 @@ class TestStopVerifyAndEngramGate(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(out, {"decision": "allow"})
 
-            # 2b. Dirty .planning/STATE.md on disk -> allow even without transcript write.
-            write_transcript(
-                transcript,
-                [
-                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "edit"},
-                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/app.py"'}}]},
-                    {
-                        "tool_calls": [
-                            {"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}
-                        ]
-                    },
-                ],
-            )
-            state_file.write_text("# STATE\nActualizado\n", encoding="utf-8")
-            rc, out, _ = run_hook(
-                STOP_SCRIPT,
-                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(transcript)},
-                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
-            )
-            self.assertEqual(rc, 0)
-            self.assertEqual(out, {"decision": "allow"})
-
-            # 3. Pure .planning/ edit turn (no code edits) -> allow.
-            subprocess.run(["git", "add", ".planning/STATE.md"], cwd=repo, check=True)
-            subprocess.run(["git", "commit", "-m", "docs: update state"], cwd=repo, check=True, capture_output=True)
-            write_transcript(
-                transcript,
-                [
-                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "docs"},
-                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/.planning/ROADMAP.md"'}}]},
-                    {
-                        "tool_calls": [
-                            {"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}
-                        ]
-                    },
-                ],
-            )
-            rc, out, _ = run_hook(
-                STOP_SCRIPT,
-                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(transcript)},
-                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
-            )
-            self.assertEqual(rc, 0)
-            self.assertEqual(out, {"decision": "allow"})
-
-        # 4. Repo WITHOUT .planning/STATE.md + code edit -> does NOT mention STATE.md.
-        with init_temp_git_repo() as tmp, tempfile.TemporaryDirectory() as engram_dir:
-            transcript = write_transcript(
-                Path(engram_dir) / "transcript.jsonl",
-                [
-                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "edit"},
-                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/app.py"'}}]},
-                    {
-                        "tool_calls": [
-                            {"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}
-                        ]
-                    },
-                ],
-            )
-            rc, out, _ = run_hook(
-                STOP_SCRIPT,
-                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(transcript)},
-                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
-            )
-            self.assertEqual(rc, 0)
-            self.assertNotIn(".planning/STATE.md", out.get("reason", ""))
-
-    def test_gsd_min_files_threshold_and_gauntlet_bypass(self) -> None:
+    def test_egm_min_files_threshold_and_gauntlet_bypass(self) -> None:
         with init_temp_git_repo() as tmp, tempfile.TemporaryDirectory() as engram_dir:
             # 3 files -> below default threshold (4) -> allowed
             t3 = write_transcript(
@@ -709,7 +658,7 @@ class TestStopVerifyAndEngramGate(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(out, {"decision": "allow"})
 
-            # 4 files without .planning/ -> triggers GSD activation reminder
+            # 4 files without docs/designs/ -> triggers EGM activation reminder
             t4 = write_transcript(
                 Path(engram_dir) / "t4.jsonl",
                 [
@@ -728,18 +677,18 @@ class TestStopVerifyAndEngramGate(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
             self.assertEqual(out.get("decision"), "continue")
-            self.assertIn("gsd-new-project", out.get("reason", ""))
+            self.assertIn("egm-brainstorm", out.get("reason", ""))
 
-            # HARNESS_GSD_MIN_FILES=0 disables threshold check
+            # HARNESS_EGM_MIN_FILES=0 disables threshold check
             rc, out, _ = run_hook(
                 STOP_SCRIPT,
                 {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(t4)},
-                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1", "HARNESS_GSD_MIN_FILES": "0"},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1", "HARNESS_EGM_MIN_FILES": "0"},
             )
             self.assertEqual(rc, 0)
             self.assertEqual(out, {"decision": "allow"})
 
-            # Explicit /gauntlet-loop bypasses no-planning GSD reminder (Option B)
+            # Explicit /gauntlet-loop bypasses EGM reminder
             tg = write_transcript(
                 Path(engram_dir) / "tg.jsonl",
                 [
@@ -820,7 +769,7 @@ class TestGitPreCommitHook(unittest.TestCase):
     def _run_pre_commit(self, cwd: Path, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         env = os.environ.copy()
         env.pop("HARNESS_HOOKS_ENABLED", None)
-        env.pop("HARNESS_GSD_ENFORCE", None)
+        env.pop("HARNESS_EGM_ENFORCE", None)
         if extra_env:
             env.update(extra_env)
         return subprocess.run(
@@ -850,29 +799,25 @@ class TestGitPreCommitHook(unittest.TestCase):
             self.assertIn("AWS", res.stderr)
             self.assertNotIn(fake_aws, res.stderr)
 
-    def test_enforces_gsd_state_and_no_planning_threshold(self) -> None:
+    def test_enforces_egm_threshold_and_bypass(self) -> None:
         with init_temp_git_repo() as tmp:
             repo = Path(tmp)
             for name in ("a.py", "b.py", "c.py", "d.py"):
                 (repo / name).write_text("x = 1\n", encoding="utf-8")
                 subprocess.run(["git", "add", name], cwd=repo, check=True)
-            # >=4 files without .planning/ -> blocked
+            # >=4 files without docs/designs/ -> blocked
             res = self._run_pre_commit(repo)
             self.assertEqual(res.returncode, 1)
-            self.assertIn("sin `.planning/`", res.stderr)
+            self.assertIn("docs/designs/", res.stderr)
 
-            # HARNESS_GSD_ENFORCE=0 bypasses GSD check
-            res_bypass = self._run_pre_commit(repo, extra_env={"HARNESS_GSD_ENFORCE": "0"})
+            # HARNESS_EGM_ENFORCE=0 bypasses EGM check
+            res_bypass = self._run_pre_commit(repo, extra_env={"HARNESS_EGM_ENFORCE": "0"})
             self.assertEqual(res_bypass.returncode, 0, res_bypass.stderr)
 
-            # Add .planning/STATE.md -> code staged without STATE.md blocks, with STATE.md allows
-            (repo / ".planning").mkdir()
-            (repo / ".planning" / "STATE.md").write_text("# STATE\n", encoding="utf-8")
-            res_state_missing = self._run_pre_commit(repo)
-            self.assertEqual(res_state_missing.returncode, 1)
-            self.assertIn(".planning/STATE.md", res_state_missing.stderr)
-
-            subprocess.run(["git", "add", ".planning/STATE.md"], cwd=repo, check=True)
+            # Adding docs/designs/spec.md allows commit
+            (repo / "docs" / "designs").mkdir(parents=True)
+            (repo / "docs" / "designs" / "spec.md").write_text("# Spec\n", encoding="utf-8")
+            subprocess.run(["git", "add", "docs/designs/spec.md"], cwd=repo, check=True)
             res_ok = self._run_pre_commit(repo)
             self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
 
@@ -907,7 +852,7 @@ class TestHooksSchema(unittest.TestCase):
         for key in ("pre-tool-guard", "session-context", "stop-verify-gate"):
             self.assertIn(key, data)
             self.assertIs(data[key].get("enabled"), True)
-        for path in (RULE_ENGRAM, RULE_GSD, RULE_STD):
+        for path in (RULE_ENGRAM, RULE_EGM, RULE_STD):
             self.assertTrue(path.is_file(), f"Missing rule: {path}")
 
 

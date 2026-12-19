@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Antigravity SessionStart hook: injects compact git/GSD + Engram context (<4 KB).
+"""Antigravity SessionStart hook: injects compact git/EGM + Engram context (<4 KB).
 
 Set HARNESS_HOOKS_ENABLED=0 (or false/no/off) to disable at runtime.
 """
@@ -210,23 +210,6 @@ def fetch_engram_context(project_name: str, max_bytes: int = MAX_ENGRAM_BYTES) -
     return truncate_utf8(text, max_bytes)
 
 
-def _read_state_preview(state_path: str) -> str:
-    try:
-        with open(state_path, "r", encoding="utf-8", errors="replace") as fh:
-            lines: list[str] = []
-            for _ in range(MAX_STATE_LINES):
-                line = fh.readline()
-                if not line:
-                    break
-                lines.append(line.rstrip("\n"))
-    except OSError:
-        return ""
-    preview = "\n".join(lines).strip()
-    if not preview:
-        return ""
-    return truncate_utf8(preview, MAX_STATE_BYTES)
-
-
 def _resolve_candidate_dir(payload: dict[str, Any]) -> str:
     ws_paths = payload.get("workspacePaths")
     if isinstance(ws_paths, list):
@@ -413,10 +396,11 @@ def build_context_summary(repo_root: str) -> str:
     elif os.path.exists(os.path.join(repo_root, "verify.sh")):
         verify_rel = "verify.sh"
 
-    planning_dir = os.path.join(repo_root, ".planning")
-    state_path = os.path.join(planning_dir, "STATE.md")
-    has_gsd_state = os.path.isfile(state_path)
-    has_planning_dir = os.path.isdir(planning_dir)
+    designs_dir = Path(repo_root) / "docs" / "designs"
+    design_files = sorted(designs_dir.glob("*.md")) if designs_dir.is_dir() else []
+    active_drafts = [
+        name for name in ("concepts_brief.md", "design_draft.md") if os.path.isfile(os.path.join(repo_root, name))
+    ]
 
     parts: list[str] = [
         f"[SessionStart Context] Repo: {project_name} | Rama: {branch}"
@@ -430,13 +414,17 @@ def build_context_summary(repo_root: str) -> str:
         if hints:
             formatted = ", ".join(f"`{cmd}`" for cmd in hints)
             parts.append(f"Verificación auto-detectada (obligatoria tras editar código): {formatted}")
-    if has_gsd_state:
-        parts.append("GSD: `.planning/STATE.md` presente (sigue flujo GSD / `gsd-progress`)")
-    elif has_planning_dir:
-        parts.append("GSD: `.planning/` presente (usa `gsd-progress`)")
+    if design_files:
+        parts.append(
+            f"EGM: `docs/designs/` presente ({len(design_files)} diseño(s); usa `/egm:egm-review` antes de implementar cambios grandes y `/egm:egm-drift-report` tras cambios)"
+        )
+    elif active_drafts:
+        parts.append(
+            f"EGM: borrador activo ({', '.join(active_drafts)}); continúa con `/egm:egm-draft` -> `/egm:egm-review`"
+        )
     else:
         parts.append(
-            "GSD: sin .planning/ (activa gsd-new-project/gsd-map-codebase solo en tareas grandes; omite en preguntas o cambios puntuales)"
+            "EGM: sin `docs/designs/` (usa `/egm:egm-brainstorm` -> `/egm:egm-draft` -> `/egm:egm-review` solo en tareas grandes; omite en preguntas o cambios puntuales)"
         )
 
     status_lines = [line for line in status_raw.splitlines() if line.strip()]
@@ -468,12 +456,6 @@ def build_context_summary(repo_root: str) -> str:
             + "): propón al usuario promocionarlo a regla (.agents/rules/) o check en verify.sh "
             "(nunca lo apliques sin confirmación)."
         )
-
-    if has_gsd_state:
-        state_preview = _read_state_preview(state_path)
-        if state_preview:
-            parts.append("Resumen `.planning/STATE.md`:")
-            parts.append(state_preview)
 
     parts.append(
         "Engram MCP obligatorio: consulta mem_search si falta contexto y guarda "
