@@ -385,6 +385,30 @@ class TestSessionContext(unittest.TestCase):
             self.assertIn("[Sugerencia harness]", msg)
             self.assertIn("Null guard en auth", msg)
 
+    def test_emits_conditional_gsd_hint_only_when_planning_absent(self) -> None:
+        with init_temp_git_repo("main") as tmp, tempfile.TemporaryDirectory() as engram_dir:
+            rc, out, _ = run_hook(
+                SESSION_SCRIPT,
+                {"workspacePaths": [tmp], "cwd": tmp},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir},
+            )
+            self.assertEqual(rc, 0)
+            msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("GSD: sin .planning/", msg)
+            self.assertIn("solo en tareas grandes", msg)
+            self.assertLessEqual(len(msg.encode("utf-8")), 3800)
+
+            (Path(tmp) / ".planning").mkdir()
+            rc, out, _ = run_hook(
+                SESSION_SCRIPT,
+                {"workspacePaths": [tmp], "cwd": tmp},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir},
+            )
+            self.assertEqual(rc, 0)
+            msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertNotIn("GSD: sin .planning/", msg)
+            self.assertIn(".planning/", msg)
+
     def test_runtime_disable_toggle(self) -> None:
         with init_temp_git_repo("main") as tmp:
             rc, out, _ = run_hook(

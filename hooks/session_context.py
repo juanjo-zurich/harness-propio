@@ -434,6 +434,10 @@ def build_context_summary(repo_root: str) -> str:
         parts.append("GSD: `.planning/STATE.md` presente (sigue flujo GSD / `gsd-progress`)")
     elif has_planning_dir:
         parts.append("GSD: `.planning/` presente (usa `gsd-progress`)")
+    else:
+        parts.append(
+            "GSD: sin .planning/ (activa gsd-new-project/gsd-map-codebase solo en tareas grandes; omite en preguntas o cambios puntuales)"
+        )
 
     status_lines = [line for line in status_raw.splitlines() if line.strip()]
     if status_lines:
