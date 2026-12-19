@@ -212,6 +212,9 @@ fi
 
 echo ""
 echo "[install] Completado."
+if [[ "${WITH_GSD}" -eq 0 ]]; then
+  echo "[install] AVISO GSD: la regla gsd-auto.md está instalada, pero faltan las skills gsd-* (añade --with-gsd o --all para instalarlas)."
+fi
 echo "[install] Diagnóstico recomendado: bash scripts/doctor.sh --agent ${AGENT}"
 if [[ "${MODE}" == "global" ]]; then
   echo "[install] Para activar verify.sh en un repo: cp hooks/verify.template.sh <tu-repo>/scripts/verify.sh"

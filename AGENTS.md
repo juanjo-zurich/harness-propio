@@ -2,6 +2,10 @@
 
 Este repositorio replica un harness portátil para **Antigravity, Claude Code, Cursor, Codex, OpenCode y Freebuff** con:
 
+> **Protocolo obligatorio al empezar (Cursor, Codex, OpenCode, Freebuff y todos los agentes):**
+> - Si existe `.planning/STATE.md`: léelo primero (o ejecuta `/gsd-progress`) antes de editar código y actualiza `.planning/STATE.md` al cerrar cambios relevantes.
+> - Si NO existe `.planning/` y el encargo es grande/multi-módulo (salvo `/gauntlet-loop` explícito): activa GSD (`gsd-new-project` / `gsd-map-codebase`) antes de implementar.
+
 1. **Seguridad y secretos**: Prohibido escribir claves API, tokens, contraseñas o archivos `.env` reales en código o Git. Usa variables de entorno y plantillas `.env.example`.
 2. **Memoria persistente (`engram` MCP)**:
    - Al iniciar tareas técnicas, consulta contexto previo con `mem_search` o `mem_context`.

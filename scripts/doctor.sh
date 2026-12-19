@@ -58,6 +58,24 @@ def valid_json(path: Path) -> bool:
     except (OSError, json.JSONDecodeError):
         return False
 
+
+def has_gsd_skills(skills_dir: Path, extra_dirs: tuple[Path, ...] = ()) -> bool:
+    if skills_dir.is_dir():
+        for entry in skills_dir.iterdir():
+            if entry.is_dir() and entry.name.startswith("gsd-"):
+                return True
+    for extra in extra_dirs:
+        if extra.is_dir() and any(extra.iterdir()):
+            return True
+    return False
+
+
+def check_gsd_for_agent(ag: str, skills_dir: Path, extra_dirs: tuple[Path, ...] = ()) -> None:
+    if has_gsd_skills(skills_dir, extra_dirs):
+        add_check(ag, "gsd", "ok", f"skills gsd-* detectadas en {skills_dir}")
+    else:
+        add_check(ag, "gsd", "warning", f"skills gsd-* no detectadas; ejecuta: bash install.sh --agent {ag} --with-gsd")
+
 # 1. Core binaries
 for bin_name, required in (("git", True), ("python3", True), ("node", False), ("npx", False), ("sqlite3", False), ("jq", False)):
     found = shutil.which(bin_name)
@@ -87,27 +105,34 @@ for ag in targets:
         h_json = base / "hooks.json"
         add_check("antigravity", "hooks.json", "ok" if valid_json(h_json) else "missing", str(h_json))
         add_check("antigravity", "rules", "ok" if (base / "rules" / "engram-mandatory.md").is_file() else "missing", str(base / "rules"))
+        check_gsd_for_agent("antigravity", base / "skills")
     elif ag == "claude":
         base = (proj / ".claude") if proj else (home / ".claude")
         s_json = base / "settings.json"
         add_check("claude", "settings.json", "ok" if valid_json(s_json) else "missing", str(s_json))
         add_check("claude", "hook_bridge.py", "ok" if (base / "hooks" / "hook_bridge.py").is_file() else "missing", str(base / "hooks" / "hook_bridge.py"))
+        check_gsd_for_agent("claude", base / "skills", (base / "commands" / "gsd",))
     elif ag == "cursor":
         base = (proj / ".cursor") if proj else (home / ".cursor")
         m_json = base / "mcp.json"
         rules_ok = any((base / "rules").glob("*.mdc")) if (base / "rules").is_dir() else False
         add_check("cursor", "rules/*.mdc", "ok" if rules_ok else "missing", str(base / "rules"))
         add_check("cursor", "mcp.json", "ok" if valid_json(m_json) else "missing", str(m_json))
+        check_gsd_for_agent("cursor", base / "skills")
     elif ag == "codex":
         agents_md = (proj / "AGENTS.md") if proj else (home / ".codex" / "AGENTS.md")
         cfg_toml = (proj / ".codex" / "config.toml") if proj else (home / ".codex" / "config.toml")
+        skills_dir = (proj / ".agents" / "skills") if proj else (home / ".codex" / "skills")
         add_check("codex", "AGENTS.md", "ok" if agents_md.is_file() else "missing", str(agents_md))
         add_check("codex", "config.toml", "ok" if cfg_toml.is_file() else "missing", str(cfg_toml))
+        check_gsd_for_agent("codex", skills_dir)
     elif ag == "opencode":
         agents_md = (proj / "AGENTS.md") if proj else (home / ".config" / "opencode" / "AGENTS.md")
         oc_json = (proj / "opencode.json") if proj else (home / ".config" / "opencode" / "opencode.json")
+        skills_dir = (proj / ".opencode" / "skills") if proj else (home / ".config" / "opencode" / "skills")
         add_check("opencode", "AGENTS.md", "ok" if agents_md.is_file() else "missing", str(agents_md))
         add_check("opencode", "opencode.json", "ok" if valid_json(oc_json) else "missing", str(oc_json))
+        check_gsd_for_agent("opencode", skills_dir)
     elif ag == "freebuff":
         agents_dir = (proj / ".agents") if proj else (home / ".agents")
         agents_md = (proj / "AGENTS.md") if proj else (home / ".agents" / "AGENTS.md")
@@ -116,6 +141,7 @@ for ag in targets:
         add_check("freebuff", "AGENTS.md", "ok" if agents_md.is_file() else "missing", str(agents_md))
         add_check("freebuff", "mcp.json", "ok" if valid_json(mcp_json) else "missing", str(mcp_json))
         add_check("freebuff", "skills", "ok" if skills_dir.is_dir() else "missing", str(skills_dir))
+        check_gsd_for_agent("freebuff", skills_dir)
 
 errors = sum(1 for c in checks if c["status"] == "error")
 warnings = sum(1 for c in checks if c["status"] == "warning")

@@ -565,6 +565,127 @@ class TestStopVerifyAndEngramGate(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(out, {"decision": "allow"})
 
+    def test_gsd_state_gate_blocks_code_edit_until_state_updated(self) -> None:
+        # 1. Repo with .planning/STATE.md + code edit without updating STATE.md -> blocks.
+        with init_temp_git_repo() as tmp, tempfile.TemporaryDirectory() as engram_dir:
+            repo = Path(tmp)
+            planning = repo / ".planning"
+            planning.mkdir()
+            state_file = planning / "STATE.md"
+            state_file.write_text("# STATE\nInicial\n", encoding="utf-8")
+            subprocess.run(["git", "add", ".planning/STATE.md"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "docs: add state"], cwd=repo, check=True, capture_output=True)
+
+            transcript = write_transcript(
+                Path(engram_dir) / "transcript.jsonl",
+                [
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "edit"},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/app.py"'}}]},
+                    {
+                        "tool_calls": [
+                            {"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}
+                        ]
+                    },
+                ],
+            )
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(transcript)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out.get("decision"), "continue")
+            self.assertIn(".planning/STATE.md", out.get("reason", ""))
+
+            # 2a. Updating .planning/STATE.md in transcript -> allow.
+            write_transcript(
+                transcript,
+                [
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "edit"},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/app.py"'}}]},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{state_file}"'}}]},
+                    {
+                        "tool_calls": [
+                            {"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}
+                        ]
+                    },
+                ],
+            )
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(transcript)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {"decision": "allow"})
+
+            # 2b. Dirty .planning/STATE.md on disk -> allow even without transcript write.
+            write_transcript(
+                transcript,
+                [
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "edit"},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/app.py"'}}]},
+                    {
+                        "tool_calls": [
+                            {"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}
+                        ]
+                    },
+                ],
+            )
+            state_file.write_text("# STATE\nActualizado\n", encoding="utf-8")
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(transcript)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {"decision": "allow"})
+
+            # 3. Pure .planning/ edit turn (no code edits) -> allow.
+            subprocess.run(["git", "add", ".planning/STATE.md"], cwd=repo, check=True)
+            subprocess.run(["git", "commit", "-m", "docs: update state"], cwd=repo, check=True, capture_output=True)
+            write_transcript(
+                transcript,
+                [
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "docs"},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": f'"{repo}/.planning/ROADMAP.md"'}}]},
+                    {
+                        "tool_calls": [
+                            {"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}
+                        ]
+                    },
+                ],
+            )
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(transcript)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {"decision": "allow"})
+
+        # 4. Repo WITHOUT .planning/STATE.md + code edit -> does NOT mention STATE.md.
+        with init_temp_git_repo() as tmp, tempfile.TemporaryDirectory() as engram_dir:
+            transcript = write_transcript(
+                Path(engram_dir) / "transcript.jsonl",
+                [
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "edit"},
+                    {"tool_calls": [{"name": "edit_file", "args": {"Path": '"/tmp/app.py"'}}]},
+                    {
+                        "tool_calls": [
+                            {"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}
+                        ]
+                    },
+                ],
+            )
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(transcript)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertNotIn(".planning/STATE.md", out.get("reason", ""))
+
     def test_unconfigured_template_exits_2_and_reports_not_run(self) -> None:
         with init_temp_git_repo() as tmp:
             repo = Path(tmp)

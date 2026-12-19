@@ -123,6 +123,34 @@ def find_verify_script(repo_root: str) -> str | None:
     return None
 
 
+def find_gsd_state_file(repo_root: str) -> str | None:
+    """Returns relative path to .planning/STATE.md if present, else None."""
+    if os.path.isfile(os.path.join(repo_root, ".planning", "STATE.md")):
+        return ".planning/STATE.md"
+    return None
+
+
+def is_gsd_state_dirty(repo_root: str) -> bool:
+    """Returns True if .planning/STATE.md has uncommitted modifications or is untracked."""
+    out = _run_git(repo_root, "status", "--porcelain", "--", ".planning/STATE.md")
+    return bool(out and out.strip())
+
+
+def _extract_write_path(args: dict[str, Any]) -> str:
+    for key in ("Path", "TargetFile", "path", "file_path"):
+        value = args.get(key)
+        if isinstance(value, str):
+            unquoted = _unquote_arg(value)
+            if unquoted:
+                return unquoted
+    return ""
+
+
+def _is_gsd_state_path(path: str) -> bool:
+    normalized = path.replace("\\", "/").lower().rstrip("/")
+    return normalized == ".planning/state.md" or normalized.endswith("/.planning/state.md")
+
+
 def detect_stack_verify_commands(repo_root: str) -> list[str]:
     """Detects stack verification commands from project manifests when verify.sh is absent."""
     cmds: list[str] = []
@@ -413,6 +441,10 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
         "has_user_turns": False,
         "last_edit_idx": -1,
         "turn_edit_idx": -1,
+        "last_code_edit_idx": -1,
+        "turn_code_edit_idx": -1,
+        "last_gsd_state_idx": -1,
+        "turn_gsd_state_idx": -1,
         "last_verify_idx": -1,
         "turn_verify_idx": -1,
         "last_verify_failed": False,
@@ -441,6 +473,8 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
                 if entry.get("type") == "USER_INPUT" and entry.get("source") == "USER_EXPLICIT":
                     state["has_user_turns"] = True
                     state["turn_edit_idx"] = -1
+                    state["turn_code_edit_idx"] = -1
+                    state["turn_gsd_state_idx"] = -1
                     state["turn_verify_idx"] = -1
                     state["turn_auto_verify_idx"] = -1
                     state["turn_engram_save_idx"] = -1
@@ -450,6 +484,13 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
                     if name in WRITE_TOOL_NAMES:
                         state["last_edit_idx"] = seq
                         state["turn_edit_idx"] = seq
+                        write_path = _extract_write_path(args)
+                        if write_path and _is_gsd_state_path(write_path):
+                            state["last_gsd_state_idx"] = seq
+                            state["turn_gsd_state_idx"] = seq
+                        elif not write_path or not _is_pure_doc_or_planning(write_path):
+                            state["last_code_edit_idx"] = seq
+                            state["turn_code_edit_idx"] = seq
                     elif _is_engram_save_call(name, args):
                         if not has_error:
                             state["last_engram_save_idx"] = seq
@@ -575,6 +616,25 @@ def evaluate_stop(payload: dict[str, Any]) -> dict[str, str]:
             reasons.append(
                 "Antes de cerrar: guarda un resumen conciso en Engram (`mem_save` en el "
                 "servidor MCP `engram`) con los cambios, decisiones o bugs resueltos (sin secretos)."
+            )
+
+    # 3. GSD STATE.md update gate (only when .planning/STATE.md exists AND code edits occurred).
+    gsd_state_rel = find_gsd_state_file(repo_root) if repo_root else None
+    if repo_root and gsd_state_rel:
+        if activity["exists"]:
+            if activity["has_user_turns"]:
+                has_code_edit = activity["turn_code_edit_idx"] > -1
+                gsd_updated = activity["turn_gsd_state_idx"] > -1
+            else:
+                has_code_edit = activity["last_code_edit_idx"] > -1
+                gsd_updated = activity["last_gsd_state_idx"] > -1
+            needs_gsd = has_code_edit and not gsd_updated and not is_gsd_state_dirty(repo_root)
+        else:
+            needs_gsd = (newest_code_mtime is not None) and not is_gsd_state_dirty(repo_root)
+        if needs_gsd:
+            reasons.append(
+                "Este repositorio usa GSD (`.planning/STATE.md`) y has editado código: "
+                "actualiza `.planning/STATE.md` (estado, hito o pendientes) antes de cerrar."
             )
 
     if not reasons:

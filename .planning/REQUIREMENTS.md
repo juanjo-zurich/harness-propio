@@ -7,6 +7,7 @@
 - [x] `HOOK-02`: `SessionStart` (`hooks/session_context.py`) inyecta contexto compacto (<3.800 bytes UTF-8) con estado Git, stack, verificación, memoria Engram (`?mode=ro`), detector de patrones repetidos y recordatorio condicional GSD si falta `.planning/`.
 - [x] `HOOK-03`: `Stop` (`hooks/stop_verify_gate.py`) exige `scripts/verify.sh` (hash en `.git/.verify_last_run`) o verificación del stack y `mem_save` en Engram tras editar código, aislado por turno `USER_INPUT`.
 - [x] `HOOK-04`: Interruptor en runtime `HARNESS_HOOKS_ENABLED=0` y puente `adapters/claude-code/hook_bridge.py` para Claude Code.
+- [x] `HOOK-05`: Puerta GSD en `Stop` (`hooks/stop_verify_gate.py`) que exige actualizar `.planning/STATE.md` cuando existe y se ha editado código.
 
 ### Instalador, dependencias y agentes (`INST-*`)
 - [x] `INST-01`: `install.sh` idempotente con `--global`, `--project`, `--all`, `--profile core|full`, `--dry-run`, `--verify`, re-exec POSIX `sh`→`bash` y resolución de symlinks.
@@ -21,6 +22,7 @@
 - [x] `QUAL-02`: `scripts/doctor.sh` diagnostica binarios y los 6 agentes con soporte `--json`.
 - [x] `QUAL-03`: Evaluación `/gauntlet-loop` contra `affaan-m/everything-claude-code` (3/3 piezas ganadas en Ronda 1) con `README.md`, `AGENTS.md`, `LICENSE` y `.gitignore`.
 - [x] `QUAL-04`: Regla de convivencia GSD + `/gauntlet-loop` (Opción B) documentada en `rules/gsd-auto.md` y sincronizada globalmente.
+- [x] `QUAL-05`: Chequeo GSD `gsd-*` en `scripts/doctor.sh`, aviso en `install.sh` sin `--with-gsd` y checklist obligatorio al inicio de `AGENTS.md`.
 
 ## Milestone v1.1 (Pendiente)
 - [ ] `PUB-01`: Configurar remoto y subir el repositorio a GitHub (`main`).

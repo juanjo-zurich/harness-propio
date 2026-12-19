@@ -165,6 +165,44 @@ class TestInstallerAndAdapters(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue((fake_home / ".agents" / "skills" / "mi-skill-local" / "SKILL.md").is_file())
 
+    def test_doctor_reports_gsd_warning_then_ok_when_gsd_skill_present(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp)
+            inst = self._run_install(["--agent", "freebuff", "--global", "--no-skills", "--with-mcp"], fake_home)
+            self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
+            self.assertIn("[install] AVISO GSD:", inst.stdout)
+
+            env = os.environ.copy()
+            env["HOME"] = str(fake_home)
+            doc1 = subprocess.run(
+                ["bash", str(DOCTOR_SH), "--agent", "freebuff", "--json"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(doc1.returncode, 0, doc1.stdout + doc1.stderr)
+            checks1 = json.loads(doc1.stdout)["checks"]
+            gsd1 = next(c for c in checks1 if c["category"] == "freebuff" and c["name"] == "gsd")
+            self.assertEqual(gsd1["status"], "warning")
+            self.assertIn("--with-gsd", gsd1["detail"])
+
+            gsd_skill = fake_home / ".agents" / "skills" / "gsd-progress"
+            gsd_skill.mkdir(parents=True)
+            (gsd_skill / "SKILL.md").write_text("---\nname: gsd-progress\ndescription: Progress\n---\n", encoding="utf-8")
+
+            doc2 = subprocess.run(
+                ["bash", str(DOCTOR_SH), "--agent", "freebuff", "--json"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(doc2.returncode, 0, doc2.stdout + doc2.stderr)
+            checks2 = json.loads(doc2.stdout)["checks"]
+            gsd2 = next(c for c in checks2 if c["category"] == "freebuff" and c["name"] == "gsd")
+            self.assertEqual(gsd2["status"], "ok")
+
     def test_repo_hygiene_passes(self) -> None:
         proc = subprocess.run([sys.executable, str(HYGIENE_PY)], capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
