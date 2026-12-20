@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lifecycle manager for harness-propio: state recording, drift detection, list-installed, and uninstall.
+"""Lifecycle manager for harness-propio: state v2, drift detection, list-installed, and uninstall.
 
 Zero external dependencies (Python 3.9+ stdlib only).
 """
@@ -19,15 +19,20 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+import config_merge  # noqa: E402
+
 ALL_AGENTS = ("antigravity", "claude", "cursor", "codex", "opencode", "freebuff")
 MD_START = "<!-- harness-propio:start -->"
 MD_END = "<!-- harness-propio:end -->"
-TOML_START = "# harness-propio:engram:start"
-TOML_END = "# harness-propio:engram:end"
 ANTIGRAVITY_HOOK_KEYS = ("pre-tool-guard", "session-context", "stop-verify-gate")
+TIMESTAMP_BACKUP_RE = re.compile(r"\.bak\.\d{8}_\d{6}(?:_\d{6})?$")
 
 
-def _sha256_file(path: Path) -> str:
+def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(65536), b""):
@@ -84,6 +89,8 @@ def _agent_paths(agent: str, mode: str, home: Path, project_dir: Path | None) ->
                 "state": sf,
                 "base": base,
                 "configs": [base / "hooks.json", base / "mcp_config.json"],
+                "mcp_file": base / "mcp_config.json",
+                "mcp_format": "mcpServers",
                 "md_files": [],
                 "shared_md": False,
                 "hooks_kind": "antigravity",
@@ -95,6 +102,8 @@ def _agent_paths(agent: str, mode: str, home: Path, project_dir: Path | None) ->
                 "state": sf,
                 "base": base,
                 "configs": [base / "settings.json", project_dir / ".mcp.json"],
+                "mcp_file": project_dir / ".mcp.json",
+                "mcp_format": "mcpServers",
                 "md_files": [project_dir / "CLAUDE.md"],
                 "shared_md": False,
                 "hooks_kind": "claude",
@@ -106,6 +115,8 @@ def _agent_paths(agent: str, mode: str, home: Path, project_dir: Path | None) ->
                 "state": sf,
                 "base": base,
                 "configs": [base / "hooks.json", base / "mcp.json"],
+                "mcp_file": base / "mcp.json",
+                "mcp_format": "mcpServers",
                 "md_files": [],
                 "shared_md": False,
                 "hooks_kind": "cursor",
@@ -117,6 +128,8 @@ def _agent_paths(agent: str, mode: str, home: Path, project_dir: Path | None) ->
                 "state": sf,
                 "base": base,
                 "configs": [base / "hooks.json", base / "config.toml"],
+                "mcp_file": base / "config.toml",
+                "mcp_format": "codex",
                 "md_files": [project_dir / "AGENTS.md"],
                 "shared_md": True,
                 "hooks_kind": "claude",
@@ -128,6 +141,8 @@ def _agent_paths(agent: str, mode: str, home: Path, project_dir: Path | None) ->
                 "state": sf,
                 "base": base,
                 "configs": [project_dir / "opencode.json"],
+                "mcp_file": project_dir / "opencode.json",
+                "mcp_format": "opencode",
                 "md_files": [project_dir / "AGENTS.md"],
                 "shared_md": True,
                 "hooks_kind": None,
@@ -138,81 +153,118 @@ def _agent_paths(agent: str, mode: str, home: Path, project_dir: Path | None) ->
             "state": sf,
             "base": base,
             "configs": [base / "mcp.json"],
+            "mcp_file": base / "mcp.json",
+            "mcp_format": "mcpServers",
             "md_files": [project_dir / "AGENTS.md"],
             "shared_md": True,
             "hooks_kind": None,
             "hooks_file": None,
             "toml_file": None,
         }
-    else:
-        if agent == "antigravity":
-            return {
-                "state": sf,
-                "base": base,
-                "configs": [base / "hooks.json", base / "mcp_config.json"],
-                "md_files": [],
-                "shared_md": False,
-                "hooks_kind": "antigravity",
-                "hooks_file": base / "hooks.json",
-                "toml_file": None,
-            }
-        if agent == "claude":
-            return {
-                "state": sf,
-                "base": base,
-                "configs": [base / "settings.json", home / ".claude.json"],
-                "md_files": [base / "CLAUDE.md"],
-                "shared_md": False,
-                "hooks_kind": "claude",
-                "hooks_file": base / "settings.json",
-                "toml_file": None,
-            }
-        if agent == "cursor":
-            return {
-                "state": sf,
-                "base": base,
-                "configs": [base / "hooks.json", base / "mcp.json"],
-                "md_files": [],
-                "shared_md": False,
-                "hooks_kind": "cursor",
-                "hooks_file": base / "hooks.json",
-                "toml_file": None,
-            }
-        if agent == "codex":
-            return {
-                "state": sf,
-                "base": base,
-                "configs": [base / "hooks.json", base / "config.toml"],
-                "md_files": [base / "AGENTS.md"],
-                "shared_md": False,
-                "hooks_kind": "claude",
-                "hooks_file": base / "hooks.json",
-                "toml_file": base / "config.toml",
-            }
-        if agent == "opencode":
-            return {
-                "state": sf,
-                "base": base,
-                "configs": [base / "opencode.json"],
-                "md_files": [base / "AGENTS.md"],
-                "shared_md": False,
-                "hooks_kind": None,
-                "hooks_file": None,
-                "toml_file": None,
-            }
-        return {  # freebuff
+
+    if agent == "antigravity":
+        return {
             "state": sf,
             "base": base,
-            "configs": [base / "mcp.json"],
+            "configs": [base / "hooks.json", base / "mcp_config.json"],
+            "mcp_file": base / "mcp_config.json",
+            "mcp_format": "mcpServers",
+            "md_files": [],
+            "shared_md": False,
+            "hooks_kind": "antigravity",
+            "hooks_file": base / "hooks.json",
+            "toml_file": None,
+        }
+    if agent == "claude":
+        return {
+            "state": sf,
+            "base": base,
+            "configs": [base / "settings.json", home / ".claude.json"],
+            "mcp_file": home / ".claude.json",
+            "mcp_format": "mcpServers",
+            "md_files": [base / "CLAUDE.md"],
+            "shared_md": False,
+            "hooks_kind": "claude",
+            "hooks_file": base / "settings.json",
+            "toml_file": None,
+        }
+    if agent == "cursor":
+        return {
+            "state": sf,
+            "base": base,
+            "configs": [base / "hooks.json", base / "mcp.json"],
+            "mcp_file": base / "mcp.json",
+            "mcp_format": "mcpServers",
+            "md_files": [],
+            "shared_md": False,
+            "hooks_kind": "cursor",
+            "hooks_file": base / "hooks.json",
+            "toml_file": None,
+        }
+    if agent == "codex":
+        return {
+            "state": sf,
+            "base": base,
+            "configs": [base / "hooks.json", base / "config.toml"],
+            "mcp_file": base / "config.toml",
+            "mcp_format": "codex",
+            "md_files": [base / "AGENTS.md"],
+            "shared_md": False,
+            "hooks_kind": "claude",
+            "hooks_file": base / "hooks.json",
+            "toml_file": base / "config.toml",
+        }
+    if agent == "opencode":
+        return {
+            "state": sf,
+            "base": base,
+            "configs": [base / "opencode.json"],
+            "mcp_file": base / "opencode.json",
+            "mcp_format": "opencode",
             "md_files": [base / "AGENTS.md"],
             "shared_md": False,
             "hooks_kind": None,
             "hooks_file": None,
             "toml_file": None,
         }
+    return {  # freebuff
+        "state": sf,
+        "base": base,
+        "configs": [base / "mcp.json"],
+        "mcp_file": base / "mcp.json",
+        "mcp_format": "mcpServers",
+        "md_files": [base / "AGENTS.md"],
+        "shared_md": False,
+        "hooks_kind": None,
+        "hooks_file": None,
+        "toml_file": None,
+    }
 
 
-def record_state(repo: Path, agent: str, mode: str, state_file: Path, items: list[str]) -> None:
+def _load_state_safe(state_file: Path) -> dict[str, Any]:
+    if not state_file.is_file():
+        return {}
+    try:
+        data = json.loads(state_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def record_state(
+    repo: Path,
+    agent: str,
+    mode: str,
+    state_file: Path,
+    items: list[str],
+    *,
+    managed_files_extra: dict[str, dict[str, str]] | None = None,
+    managed_dirs: list[str] | None = None,
+    mcp_keys: list[str] | None = None,
+    prev_hooks_path: str | None = None,
+    preserve_existing_meta: bool = False,
+) -> None:
+    existing = _load_state_safe(state_file)
     managed: dict[str, dict[str, str]] = {}
     for raw in items:
         if "=" not in raw:
@@ -220,14 +272,47 @@ def record_state(repo: Path, agent: str, mode: str, state_file: Path, items: lis
         rel, dest_raw = raw.split("=", 1)
         dest = Path(dest_raw).expanduser().resolve()
         if dest.is_file():
-            managed[rel] = {"dest": str(dest), "sha256": _sha256_file(dest)}
-    payload = {
-        "schemaVersion": 1,
+            managed[rel] = {"dest": str(dest), "sha256": sha256_file(dest)}
+
+    if managed_files_extra:
+        for key, info in managed_files_extra.items():
+            managed[key] = dict(info)
+
+    prev_dirs = list(existing.get("managedDirs", [])) if isinstance(existing.get("managedDirs"), list) else []
+    merged_dirs = sorted(
+        {
+            str(d)
+            for d in (prev_dirs + list(managed_dirs or []))
+            if isinstance(d, str) and d
+        }
+    )
+
+    prev_mcp = list(existing.get("mcpKeys", [])) if isinstance(existing.get("mcpKeys"), list) else []
+    merged_mcp = sorted(
+        {
+            str(k)
+            for k in (prev_mcp + list(mcp_keys or []))
+            if isinstance(k, str) and k
+        }
+    )
+
+    if prev_hooks_path is not None:
+        recorded_prev_hp: str | None = prev_hooks_path
+    elif preserve_existing_meta and "prevHooksPath" in existing:
+        recorded_prev_hp = existing.get("prevHooksPath")
+    else:
+        recorded_prev_hp = existing.get("prevHooksPath")
+
+    payload: dict[str, Any] = {
+        "schemaVersion": 2,
         "agent": agent,
         "mode": mode,
         "repoRoot": str(repo.resolve()),
         "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "managedFiles": managed,
+        "managedDirs": merged_dirs,
+        "mcpKeys": merged_mcp,
+        "prevHooksPath": recorded_prev_hp,
     }
     _atomic_write_text(state_file, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 
@@ -235,25 +320,38 @@ def record_state(repo: Path, agent: str, mode: str, state_file: Path, items: lis
 def check_drift(repo: Path, state_file: Path) -> dict[str, Any]:
     if not state_file.is_file():
         return {"status": "missing-state", "checked": 0, "modified": [], "outdated": [], "missing": []}
-    data = json.loads(state_file.read_text(encoding="utf-8"))
+    data = _load_state_safe(state_file)
     managed = data.get("managedFiles", {})
+    if not isinstance(managed, dict):
+        managed = {}
     modified: list[str] = []
     outdated: list[str] = []
     missing: list[str] = []
 
     for rel, info in sorted(managed.items()):
-        dest = Path(info.get("dest", ""))
+        if not isinstance(info, dict):
+            continue
+        dest = Path(str(info.get("dest", "")))
         recorded_hash = str(info.get("sha256", ""))
         if not dest.is_file():
             missing.append(rel)
             continue
-        actual_hash = _sha256_file(dest)
+        actual_hash = sha256_file(dest)
         if recorded_hash and actual_hash != recorded_hash:
             modified.append(rel)
-        if not rel.startswith("generated:"):
+        if rel.startswith("generated:"):
+            src_rel = str(info.get("source", ""))
+            src_hash_recorded = str(info.get("sourceSha256", ""))
+            if src_rel and src_hash_recorded:
+                src_path = repo / src_rel
+                if src_path.is_file():
+                    current_src_hash = sha256_file(src_path)
+                    if current_src_hash != src_hash_recorded and rel not in modified:
+                        outdated.append(rel)
+        else:
             src = repo / rel
             if src.is_file():
-                src_hash = _sha256_file(src)
+                src_hash = sha256_file(src)
                 if actual_hash != src_hash and rel not in modified:
                     outdated.append(rel)
 
@@ -267,9 +365,19 @@ def check_drift(repo: Path, state_file: Path) -> dict[str, Any]:
     }
 
 
-def _newest_backup(config_path: Path) -> Path | None:
-    backups = sorted(config_path.parent.glob(f"{config_path.name}.bak.*"))
-    return backups[-1] if backups else None
+def _newest_timestamp_backup(config_path: Path) -> Path | None:
+    """Returns newest .bak.<YYYYMMDD_HHMMSS[_ffffff]> backup, never .bak.orig."""
+    candidates = [
+        p
+        for p in sorted(config_path.parent.glob(f"{config_path.name}.bak.*"))
+        if TIMESTAMP_BACKUP_RE.search(p.name)
+    ]
+    return candidates[-1] if candidates else None
+
+
+def _orig_backup(config_path: Path) -> Path | None:
+    cand = config_path.with_name(f"{config_path.name}.bak.orig")
+    return cand if cand.is_file() else None
 
 
 def _remove_md_block(path: Path, dry_run: bool) -> None:
@@ -279,7 +387,7 @@ def _remove_md_block(path: Path, dry_run: bool) -> None:
     pattern = re.compile(rf"\n?{re.escape(MD_START)}.*?{re.escape(MD_END)}\n?", re.DOTALL)
     if not pattern.search(text):
         return
-    new_text = pattern.sub("\n", text).strip()
+    new_text = pattern.sub(lambda _: "\n", text).strip()
     if dry_run:
         action = "eliminar" if not new_text else "limpiar bloque harness-propio en"
         print(f"[dry-run] {action} {path}")
@@ -302,7 +410,7 @@ def _remove_codex_toml_block(path: Path, dry_run: bool) -> None:
     )
     if not pattern.search(text):
         return
-    new_text = pattern.sub("\n", text).strip()
+    new_text = pattern.sub(lambda _: "\n", text).strip()
     if dry_run:
         print(f"[dry-run] limpiar bloques harness-propio en {path}")
         return
@@ -381,10 +489,10 @@ def _other_states_in_dir(directory: Path, exclude_state: Path) -> list[Path]:
     ]
 
 
-def _other_project_states(project_dir: Path, exclude_state: Path) -> list[Path]:
+def _other_project_states(project_dir: Path, exclude_state: Path, home: Path) -> list[Path]:
     found: list[Path] = []
     for ag in ALL_AGENTS:
-        cand = state_file_for(ag, "project", Path.home(), project_dir)
+        cand = state_file_for(ag, "project", home, project_dir)
         if cand.is_file() and cand.resolve() != exclude_state.resolve():
             found.append(cand)
     return found
@@ -399,6 +507,62 @@ def _other_global_states(home: Path, exclude_state: Path) -> list[Path]:
     return found
 
 
+def _protected_paths_from_states(states: list[Path]) -> tuple[set[str], set[str]]:
+    protected_files: set[str] = set()
+    protected_dirs: set[str] = set()
+    for sib in states:
+        sib_data = _load_state_safe(sib)
+        for info in sib_data.get("managedFiles", {}).values():
+            if isinstance(info, dict) and isinstance(info.get("dest"), str):
+                protected_files.add(str(Path(info["dest"]).resolve()))
+        for d in sib_data.get("managedDirs", []):
+            if isinstance(d, str) and d:
+                protected_dirs.add(str(Path(d).expanduser().resolve()))
+                protected_dirs.add(str(Path(d).expanduser()))
+    return protected_files, protected_dirs
+
+
+def _restore_git_hooks_path(
+    *,
+    scope_args: list[str],
+    expected_dir: str,
+    prev_hooks_path: str | None,
+    is_global: bool,
+) -> None:
+    git_cmd = ["git"] if is_global else ["git", *scope_args]
+    cfg_cmd = ["config", "--global"] if is_global else ["config"]
+    hp = subprocess.run(
+        [*git_cmd, *cfg_cmd, "--get", "core.hooksPath"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if hp.returncode != 0:
+        return
+    current = hp.stdout.strip()
+    matches = False
+    if is_global:
+        matches = Path(current).expanduser().resolve() == Path(expected_dir).expanduser().resolve()
+    else:
+        matches = current == expected_dir or (
+            Path(current).is_absolute()
+            and Path(current).resolve() == Path(expected_dir).resolve()
+        )
+    if not matches:
+        return
+    if prev_hooks_path:
+        subprocess.run(
+            [*git_cmd, *cfg_cmd, "core.hooksPath", prev_hooks_path],
+            check=False,
+        )
+        print(f"[uninstall] Restaurado core.hooksPath previo: {prev_hooks_path}")
+    else:
+        subprocess.run(
+            [*git_cmd, *cfg_cmd, "--unset", "core.hooksPath"],
+            check=False,
+        )
+
+
 def uninstall_agent(
     agent: str,
     mode: str,
@@ -406,57 +570,100 @@ def uninstall_agent(
     project_dir: Path | None,
     restore_backup: bool,
     dry_run: bool,
+    restore_orig: bool = False,
 ) -> None:
     paths = _agent_paths(agent, mode, home, project_dir)
     state_path: Path = paths["state"]
     base: Path = paths["base"]
 
     sibling_states = _other_states_in_dir(base, state_path)
-    protected_dests: set[str] = set()
-    for sib in sibling_states:
-        try:
-            sib_data = json.loads(sib.read_text(encoding="utf-8"))
-            for info in sib_data.get("managedFiles", {}).values():
-                if isinstance(info, dict) and isinstance(info.get("dest"), str):
-                    protected_dests.add(str(Path(info["dest"]).resolve()))
-        except (OSError, json.JSONDecodeError):
-            pass
+    protected_files, protected_dirs = _protected_paths_from_states(sibling_states)
+    state_data = _load_state_safe(state_path)
+    recorded_prev_hp = state_data.get("prevHooksPath")
+    prev_hp_str = str(recorded_prev_hp) if isinstance(recorded_prev_hp, str) and recorded_prev_hp else None
 
     if state_path.is_file():
-        data = json.loads(state_path.read_text(encoding="utf-8"))
-        for info in data.get("managedFiles", {}).values():
+        for info in state_data.get("managedFiles", {}).values():
+            if not isinstance(info, dict):
+                continue
             dest_raw = info.get("dest", "")
             if not dest_raw:
                 continue
             dest = Path(dest_raw).resolve()
-            if str(dest) in protected_dests:
+            if str(dest) in protected_files:
                 continue
-            if dest.is_file():
+            if dest.is_file() or dest.is_symlink():
                 if dry_run:
                     print(f"[dry-run] eliminar {dest}")
                 else:
                     dest.unlink()
                     print(f"[uninstall] Eliminado {dest}")
 
+        for dir_raw in state_data.get("managedDirs", []):
+            if not isinstance(dir_raw, str) or not dir_raw:
+                continue
+            dpath = Path(dir_raw).expanduser()
+            dresolved = str(dpath.resolve())
+            if dresolved in protected_dirs or str(dpath) in protected_dirs:
+                continue
+            if dpath.is_symlink() or dpath.is_file():
+                if dry_run:
+                    print(f"[dry-run] eliminar enlace {dpath}")
+                else:
+                    dpath.unlink()
+                    print(f"[uninstall] Eliminado enlace {dpath}")
+            elif dpath.is_dir():
+                if dry_run:
+                    print(f"[dry-run] eliminar directorio {dpath}")
+                else:
+                    shutil.rmtree(dpath)
+                    print(f"[uninstall] Eliminado directorio {dpath}")
+
+    will_restore = restore_backup or restore_orig
+
     # Clean hooks entries (unless backup restore will overwrite)
-    if paths["hooks_kind"] and paths["hooks_file"]:
+    if not will_restore and paths["hooks_kind"] and paths["hooks_file"]:
         _clean_hooks_json(paths["hooks_file"], paths["hooks_kind"], dry_run)
 
-    # Clean TOML block
-    if paths["toml_file"]:
+    # Clean harness-created MCP keys only (when not restoring backups)
+    mcp_keys = state_data.get("mcpKeys", [])
+    if not will_restore and isinstance(mcp_keys, list) and mcp_keys:
+        config_merge.remove_mcp_keys(
+            paths["mcp_file"],
+            paths["mcp_format"],
+            [str(k) for k in mcp_keys],
+            dry_run=dry_run,
+        )
+    elif not will_restore and paths["toml_file"] and "schemaVersion" not in state_data:
+        _remove_codex_toml_block(paths["toml_file"], dry_run)
+    elif not will_restore and paths["toml_file"] and int(state_data.get("schemaVersion", 1)) < 2:
         _remove_codex_toml_block(paths["toml_file"], dry_run)
 
     # Clean AGENTS.md / CLAUDE.md section (shared AGENTS.md only when last project agent leaves)
-    other_proj = _other_project_states(project_dir, state_path) if (mode == "project" and project_dir) else []
+    other_proj = (
+        _other_project_states(project_dir, state_path, home)
+        if (mode == "project" and project_dir)
+        else []
+    )
     for md_path in paths["md_files"]:
         if paths["shared_md"] and other_proj:
             continue
         _remove_md_block(md_path, dry_run)
 
-    # Restore newest .bak.<ts> backups if requested
-    if restore_backup:
+    # Restore backups if requested (.bak.<ts> by default, .bak.orig only on explicit --restore-orig)
+    if restore_orig:
         for cfg in paths["configs"]:
-            backup = _newest_backup(cfg)
+            backup = _orig_backup(cfg)
+            if backup is None:
+                continue
+            if dry_run:
+                print(f"[dry-run] restaurar respaldo original {backup} -> {cfg}")
+            else:
+                shutil.copy2(backup, cfg)
+                print(f"[uninstall] Restaurado respaldo original {backup} -> {cfg}")
+    elif restore_backup:
+        for cfg in paths["configs"]:
+            backup = _newest_timestamp_backup(cfg)
             if backup is None:
                 continue
             if dry_run:
@@ -465,26 +672,32 @@ def uninstall_agent(
                 shutil.copy2(backup, cfg)
                 print(f"[uninstall] Restaurado respaldo {backup} -> {cfg}")
 
-    # In project mode, remove .githooks/pre-commit when last agent is uninstalled
+    # Clean Git pre-commit hook when last agent leaves
     if mode == "project" and project_dir and not other_proj:
-        hook_file = project_dir / ".githooks" / "pre-commit"
+        gh_dir = project_dir / ".githooks"
+        hook_file = gh_dir / "pre-commit"
+        gh_harness = gh_dir / "harness"
         if hook_file.is_file() and "git_pre_commit.py" in hook_file.read_text(encoding="utf-8", errors="ignore"):
             if dry_run:
-                print(f"[dry-run] eliminar {hook_file} y limpiar core.hooksPath")
+                print(f"[dry-run] eliminar {hook_file} y restaurar core.hooksPath")
             else:
                 hook_file.unlink()
                 print(f"[uninstall] Eliminado {hook_file}")
-                hp = subprocess.run(
-                    ["git", "-C", str(project_dir), "config", "--get", "core.hooksPath"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
+                if gh_harness.is_dir():
+                    shutil.rmtree(gh_harness)
+                    print(f"[uninstall] Eliminado {gh_harness}")
+                _restore_git_hooks_path(
+                    scope_args=["-C", str(project_dir)],
+                    expected_dir=".githooks",
+                    prev_hooks_path=prev_hp_str,
+                    is_global=False,
                 )
-                if hp.returncode == 0 and hp.stdout.strip() == ".githooks":
-                    subprocess.run(
-                        ["git", "-C", str(project_dir), "config", "--unset", "core.hooksPath"],
-                        check=False,
-                    )
+        elif gh_harness.is_dir() and not hook_file.exists():
+            if dry_run:
+                print(f"[dry-run] eliminar {gh_harness}")
+            else:
+                shutil.rmtree(gh_harness)
+                print(f"[uninstall] Eliminado {gh_harness}")
     elif mode == "global":
         other_glob = _other_global_states(home, state_path)
         if not other_glob:
@@ -493,24 +706,21 @@ def uninstall_agent(
             gh_harness = gh_dir / "harness"
             if gh_hook.is_file() and "git_pre_commit.py" in gh_hook.read_text(encoding="utf-8", errors="ignore"):
                 if dry_run:
-                    print(f"[dry-run] eliminar {gh_hook}, {gh_harness} y limpiar core.hooksPath global")
+                    print(f"[dry-run] eliminar {gh_hook}, {gh_harness} y restaurar core.hooksPath global")
                 else:
                     gh_hook.unlink()
                     print(f"[uninstall] Eliminado {gh_hook}")
                     if gh_harness.is_dir():
                         shutil.rmtree(gh_harness)
                         print(f"[uninstall] Eliminado {gh_harness}")
-                    hp = subprocess.run(
-                        ["git", "config", "--global", "--get", "core.hooksPath"],
-                        capture_output=True,
-                        text=True,
-                        check=False,
+                    _restore_git_hooks_path(
+                        scope_args=["--global"],
+                        expected_dir=str(gh_dir),
+                        prev_hooks_path=prev_hp_str,
+                        is_global=True,
                     )
-                    if hp.returncode == 0 and Path(hp.stdout.strip()).expanduser().resolve() == gh_dir.resolve():
-                        subprocess.run(
-                            ["git", "config", "--global", "--unset", "core.hooksPath"],
-                            check=False,
-                        )
+                    if gh_dir.is_dir() and not any(gh_dir.iterdir()):
+                        gh_dir.rmdir()
             elif gh_harness.is_dir() and not gh_hook.exists():
                 if dry_run:
                     print(f"[dry-run] eliminar {gh_harness}")
@@ -545,6 +755,9 @@ def main() -> int:
     p_rec.add_argument("--mode", required=True, choices=("global", "project"))
     p_rec.add_argument("--state-file", required=True)
     p_rec.add_argument("--item", action="append", default=[])
+    p_rec.add_argument("--managed-dir", action="append", default=[])
+    p_rec.add_argument("--mcp-key", action="append", default=[])
+    p_rec.add_argument("--prev-hooks-path", default=None)
 
     p_drift = sub.add_parser("check-drift")
     p_drift.add_argument("--repo", required=True)
@@ -556,6 +769,7 @@ def main() -> int:
     p_un.add_argument("--home", required=True)
     p_un.add_argument("--project-dir", default="")
     p_un.add_argument("--restore-backup", action="store_true")
+    p_un.add_argument("--restore-orig", action="store_true")
     p_un.add_argument("--dry-run", action="store_true")
 
     p_ls = sub.add_parser("list-installed")
@@ -565,12 +779,29 @@ def main() -> int:
 
     args = parser.parse_args()
     if args.cmd == "record-state":
-        record_state(Path(args.repo), args.agent, args.mode, Path(args.state_file), args.item)
+        record_state(
+            Path(args.repo),
+            args.agent,
+            args.mode,
+            Path(args.state_file),
+            args.item,
+            managed_dirs=args.managed_dir,
+            mcp_keys=args.mcp_key,
+            prev_hooks_path=args.prev_hooks_path,
+        )
     elif args.cmd == "check-drift":
         print(json.dumps(check_drift(Path(args.repo), Path(args.state)), indent=2, ensure_ascii=False))
     elif args.cmd == "uninstall":
         proj = Path(args.project_dir).resolve() if args.project_dir else None
-        uninstall_agent(args.agent, args.mode, Path(args.home), proj, args.restore_backup, args.dry_run)
+        uninstall_agent(
+            args.agent,
+            args.mode,
+            Path(args.home),
+            proj,
+            args.restore_backup,
+            args.dry_run,
+            restore_orig=args.restore_orig,
+        )
     elif args.cmd == "list-installed":
         proj = Path(args.project_dir).resolve() if args.project_dir else None
         print(" ".join(list_installed(args.mode, Path(args.home), proj)))

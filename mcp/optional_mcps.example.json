@@ -1,0 +1,25 @@
+{
+  "_description": "Servidores MCP opcionales de ejemplo para fusionar con --mcp-template mcp/optional_mcps.example.json.",
+  "_optionalServers": {
+    "home-assistant": {
+      "command": "mcp-hass",
+      "args": [],
+      "env": {
+        "HASS_URL": "${HASS_URL}",
+        "HASS_TOKEN": "${HASS_TOKEN}"
+      }
+    },
+    "blender": {
+      "command": "blender-mcp",
+      "args": []
+    },
+    "earshot": {
+      "command": "earshot-mcp",
+      "args": []
+    },
+    "rea": {
+      "command": "rea-mcp",
+      "args": []
+    }
+  }
+}

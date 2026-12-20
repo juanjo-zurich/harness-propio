@@ -41,6 +41,18 @@ run_cmd() {
   fi
 }
 
+run_optional() {
+  local label="$1"
+  shift
+  if [[ "${DRY_RUN}" -eq 1 ]]; then
+    echo "[dry-run] $*"
+    return 0
+  fi
+  if ! "$@"; then
+    echo "[deps] AVISO: instalación opcional de '${label}' falló; continuando." >&2
+  fi
+}
+
 check_bin() {
   local name="$1"
   if command -v "${name}" >/dev/null 2>&1; then
@@ -53,8 +65,13 @@ check_bin() {
 
 install_pkg_hint() {
   local pkg="$1"
+  local optional="${2:-0}"
   if command -v brew >/dev/null 2>&1; then
-    run_cmd brew install "${pkg}"
+    if [[ "${optional}" -eq 1 ]]; then
+      run_optional "${pkg}" brew install "${pkg}"
+    else
+      run_cmd brew install "${pkg}"
+    fi
   elif command -v apt-get >/dev/null 2>&1; then
     echo "[deps] Sugerencia Debian/Ubuntu: sudo apt-get install -y ${pkg}"
   elif command -v dnf >/dev/null 2>&1; then
@@ -70,8 +87,9 @@ echo "[deps] Comprobando dependencias (perfil=${PROFILE}, dry-run=${DRY_RUN})...
 for tool in git python3 node npm sqlite3 jq; do
   if ! check_bin "${tool}"; then
     case "${tool}" in
-      node|npm) install_pkg_hint "node" ;;
-      *) install_pkg_hint "${tool}" ;;
+      node|npm) install_pkg_hint "node" 0 ;;
+      jq) install_pkg_hint "${tool}" 1 ;;
+      *) install_pkg_hint "${tool}" 0 ;;
     esac
   fi
 done
@@ -102,8 +120,46 @@ import stat
 import sys
 import tarfile
 import tempfile
+import urllib.parse
 import urllib.request
 from pathlib import Path
+
+ALLOWED_HOSTS = frozenset({
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+})
+MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
+MAX_CHECKSUMS_BYTES = 1 * 1024 * 1024
+REQ_HEADERS = {"Accept": "application/vnd.github+json", "User-Agent": "harness-propio"}
+
+
+def validate_github_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or host not in ALLOWED_HOSTS:
+        raise ValueError(f"URL de descarga no permitida: {url}")
+    return url
+
+
+def download_limited(url: str, dest: Path, max_bytes: int) -> None:
+    validate_github_url(url)
+    req = urllib.request.Request(url, headers={"User-Agent": "harness-propio"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        final_url = resp.geturl()
+        if final_url:
+            validate_github_url(final_url)
+        total = 0
+        with dest.open("wb") as out:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError(f"Descarga excede límite de {max_bytes} bytes: {dest.name}")
+                out.write(chunk)
+
 
 os_name = platform.system().lower()
 machine = platform.machine().lower()
@@ -119,11 +175,15 @@ if os_name not in ("linux", "darwin") or machine not in arch_map:
 arch = arch_map[machine]
 
 api_url = "https://api.github.com/repos/Gentleman-Programming/engram/releases/latest"
-req = urllib.request.Request(api_url, headers={"Accept": "application/vnd.github+json", "User-Agent": "harness-propio"})
+req = urllib.request.Request(api_url, headers=REQ_HEADERS)
 with urllib.request.urlopen(req, timeout=30) as resp:
     release = json.loads(resp.read().decode("utf-8"))
 
-assets = {a["name"]: a["browser_download_url"] for a in release.get("assets", []) if "name" in a and "browser_download_url" in a}
+assets = {
+    a["name"]: a["browser_download_url"]
+    for a in release.get("assets", [])
+    if "name" in a and "browser_download_url" in a
+}
 archive_suffix = f"_{os_name}_{arch}.tar.gz"
 archive_name = next((n for n in sorted(assets) if n.startswith("engram_") and n.endswith(archive_suffix)), None)
 checksums_name = "checksums.txt" if "checksums.txt" in assets else None
@@ -136,8 +196,8 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp_path = Path(tmp)
     archive_path = tmp_path / archive_name
     checksums_path = tmp_path / checksums_name
-    urllib.request.urlretrieve(assets[archive_name], archive_path)
-    urllib.request.urlretrieve(assets[checksums_name], checksums_path)
+    download_limited(assets[archive_name], archive_path, MAX_ARCHIVE_BYTES)
+    download_limited(assets[checksums_name], checksums_path, MAX_CHECKSUMS_BYTES)
 
     expected = None
     for line in checksums_path.read_text(encoding="utf-8").splitlines():
@@ -178,11 +238,19 @@ with tempfile.TemporaryDirectory() as tmp:
         extracted = tf.extractfile(bin_member)
         if extracted is None:
             raise SystemExit(1)
-        with target_bin.open("wb") as out:
-            shutil.copyfileobj(extracted, out)
+        fd, tmp_bin = tempfile.mkstemp(prefix=".engram.", dir=str(target_dir))
+        try:
+            with os.fdopen(fd, "wb") as out:
+                shutil.copyfileobj(extracted, out)
+                out.flush()
+                os.fsync(out.fileno())
+            os.chmod(tmp_bin, stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+            os.replace(tmp_bin, target_bin)
+        except Exception:
+            if os.path.exists(tmp_bin):
+                os.unlink(tmp_bin)
+            raise
 
-    mode = target_bin.stat().st_mode
-    target_bin.chmod(mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     print(f"[deps] Engram instalado y verificado (SHA-256): {target_bin}")
 PY
   if [[ ":${PATH}:" != *":${target_dir}:"* ]]; then
@@ -194,10 +262,10 @@ PY
 if ! check_bin engram; then
   if command -v brew >/dev/null 2>&1; then
     echo "[deps] Instalando Engram vía Homebrew..."
-    run_cmd brew install gentleman-programming/tap/engram
+    run_optional "engram" brew install gentleman-programming/tap/engram
   elif command -v go >/dev/null 2>&1; then
     echo "[deps] Instalando Engram vía go install..."
-    run_cmd go install github.com/Gentleman-Programming/engram/cmd/engram@latest
+    run_optional "engram" go install github.com/Gentleman-Programming/engram/cmd/engram@latest
   elif command -v python3 >/dev/null 2>&1; then
     install_engram_github_release || echo "[deps] AVISO: fallback GitHub Releases falló; instala Engram manualmente desde https://github.com/Gentleman-Programming/engram" >&2
   else
@@ -205,23 +273,23 @@ if ! check_bin engram; then
   fi
 fi
 
-# Freebuff CLI (opcional o cuando se pasa --with-freebuff)
+# Freebuff CLI (opcional; no fatal)
 if [[ "${WITH_FREEBUFF}" -eq 1 ]]; then
   if ! check_bin freebuff; then
     if command -v npm >/dev/null 2>&1; then
       echo "[deps] Instalando Freebuff CLI..."
-      run_cmd npm install -g freebuff
+      run_optional "freebuff" npm install -g freebuff
     else
-      echo "[deps] AVISO: npm no está disponible; instala Node.js y luego ejecuta: npm install -g freebuff"
+      echo "[deps] AVISO: npm no está disponible; instala Node.js y luego ejecuta: npm install -g freebuff" >&2
     fi
   fi
 fi
 
-# Full profile extras (video-motion / cloud)
+# Full profile extras (opcionales; no fatales)
 if [[ "${PROFILE}" == "full" ]]; then
   for opt in ffmpeg yt-dlp gh; do
     if ! check_bin "${opt}"; then
-      install_pkg_hint "${opt}"
+      install_pkg_hint "${opt}" 1
     fi
   done
 fi

@@ -1,0 +1,69 @@
+{
+  "version": "2.0.0",
+  "description": "Packs opcionales de ejemplo para fusionar con --manifest skills/packs.example.json sobre skills/manifest.json.",
+  "profiles": {
+    "extended": ["web-creative", "video-motion", "automation", "security-re"]
+  },
+  "skills": [
+    {
+      "id": "10k-websites",
+      "pack": "web-creative",
+      "kind": "skills-cli",
+      "source": "dutraroberto/10k-websites-skill",
+      "license": "upstream",
+      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
+    },
+    {
+      "id": "scroll-world",
+      "pack": "web-creative",
+      "kind": "skills-cli",
+      "source": "oso95/scroll-world",
+      "license": "upstream",
+      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
+    },
+    {
+      "id": "hyperframes-suite",
+      "pack": "video-motion",
+      "kind": "skills-cli",
+      "source": "heygen-com/hyperframes",
+      "description": "hyperframes, hyperframes-cli, hyperframes-registry, media-use, reverse-any-video, style-sampling, watch.",
+      "license": "upstream",
+      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
+    },
+    {
+      "id": "n8n-suite",
+      "pack": "automation",
+      "kind": "skills-cli",
+      "source": "czlonkowski/n8n-skills",
+      "description": "12 skills de n8n (agents, code-javascript, code-nodes, credentials-and-security, debugging, error-handling, expression-syntax, mcp-tools-expert, node-configuration, validation-expert, workflow-lifecycle, workflow-patterns).",
+      "license": "upstream",
+      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
+    },
+    {
+      "id": "home-assistant-suite",
+      "pack": "automation",
+      "kind": "skills-cli",
+      "source": "homeassistant-ai/skills",
+      "description": "home-assistant-best-practices, home-assistant-manager, home-assistant-automation, mcp-hass.",
+      "license": "upstream",
+      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
+    },
+    {
+      "id": "omni-suite",
+      "pack": "automation",
+      "kind": "skills-cli",
+      "source": "cheaper-inference/OmniRoute",
+      "description": "omni-mcp y omni-combos-routing.",
+      "license": "upstream",
+      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
+    },
+    {
+      "id": "reverse-engineer-anything",
+      "pack": "security-re",
+      "kind": "skills-cli",
+      "source": "morluto/rea",
+      "license": "upstream",
+      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
+    }
+  ]
+}

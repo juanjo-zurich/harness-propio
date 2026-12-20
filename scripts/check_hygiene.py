@@ -45,7 +45,9 @@ TEXT_SUFFIXES = frozenset({
 REQUIRED_JSON_FILES = (
     "hooks.json",
     "skills/manifest.json",
+    "skills/packs.example.json",
     "mcp/mcp_config.template.json",
+    "mcp/optional_mcps.example.json",
 )
 
 EXECUTABLE_GLOBS = (
@@ -53,11 +55,11 @@ EXECUTABLE_GLOBS = (
     "scripts/*.sh",
     "scripts/check_hygiene.py",
     "scripts/config_merge.py",
+    "scripts/harness_cli.py",
     "scripts/lifecycle.py",
     "skills/bundled/gauntlet-loop/scripts/blind_pair.py",
     "hooks/*.py",
     "hooks/verify.template.sh",
-    "adapters/*/install.sh",
     "adapters/*/hook_bridge.py",
 )
 
@@ -169,9 +171,11 @@ def main() -> int:
         if issue:
             errors.append(f"[frontmatter] {skill_md.relative_to(ROOT).as_posix()}: {issue}")
 
-    # 5. Cross-check skills/manifest.json bundled entries exist and skills-cli entries use owner/repo
-    manifest_path = ROOT / "skills" / "manifest.json"
-    if manifest_path.is_file():
+    # 5. Cross-check skills/manifest.json and skills/packs.example.json
+    for rel_manifest in ("skills/manifest.json", "skills/packs.example.json"):
+        manifest_path = ROOT / rel_manifest
+        if not manifest_path.is_file():
+            continue
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
             skills = manifest.get("skills", []) if isinstance(manifest, dict) else []
@@ -182,11 +186,13 @@ def main() -> int:
                 src = str(entry.get("source", "")).strip()
                 if kind == "bundled":
                     if not src or not (ROOT / src / "SKILL.md").is_file():
-                        errors.append(f"[manifest] skill bundled inexistente: {entry.get('id')} -> {src}")
+                        errors.append(f"[manifest] ({rel_manifest}) skill bundled inexistente: {entry.get('id')} -> {src}")
                 elif kind == "skills-cli":
                     parts = src.split("/")
                     if len(parts) != 2 or not parts[0] or not parts[1] or any(ch.isspace() for ch in src):
-                        errors.append(f"[manifest] entrada skills-cli debe usar 'owner/repo': {entry.get('id')} -> {src}")
+                        errors.append(
+                            f"[manifest] ({rel_manifest}) entrada skills-cli debe usar 'owner/repo': {entry.get('id')} -> {src}"
+                        )
         except (OSError, json.JSONDecodeError):
             pass
 

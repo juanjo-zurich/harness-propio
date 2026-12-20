@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "description": "Catálogo completo del harness portátil multiagente (Antigravity, Claude Code, Cursor, Codex, OpenCode, Freebuff).",
+  "version": "2.0.0",
+  "description": "Núcleo portátil de skills para harness-propio v2 (Antigravity, Claude Code, Cursor, Codex, OpenCode, Freebuff).",
   "agents": [
     "antigravity",
     "claude",
@@ -11,20 +11,8 @@
   ],
   "profiles": {
     "core": ["core"],
-    "full": ["core", "web-creative", "video-motion", "automation", "security-re", "cloud-workspace"]
+    "full": ["core"]
   },
-  "dependencies": [
-    {"id": "git", "pack": "core", "kind": "system", "required": true},
-    {"id": "python3", "pack": "core", "kind": "system", "minVersion": "3.9", "required": true},
-    {"id": "node", "pack": "core", "kind": "system", "minVersion": "20", "required": true},
-    {"id": "sqlite3", "pack": "core", "kind": "system", "required": true},
-    {"id": "jq", "pack": "core", "kind": "system", "required": false},
-    {"id": "engram", "pack": "core", "kind": "brew-or-go", "source": "gentleman-programming/tap/engram", "required": true},
-    {"id": "freebuff", "pack": "core", "kind": "npm-global", "source": "freebuff", "required": false},
-    {"id": "ffmpeg", "pack": "video-motion", "kind": "system", "required": false},
-    {"id": "yt-dlp", "pack": "video-motion", "kind": "system", "required": false},
-    {"id": "gh", "pack": "cloud-workspace", "kind": "system", "required": false}
-  ],
   "skills": [
     {
       "id": "gauntlet-loop",
@@ -95,125 +83,6 @@
       "skill": "tailwind-design-system",
       "license": "upstream",
       "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
-    },
-    {
-      "id": "10k-websites",
-      "pack": "web-creative",
-      "kind": "skills-cli",
-      "source": "dutraroberto/10k-websites-skill",
-      "license": "upstream",
-      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
-    },
-    {
-      "id": "scroll-world",
-      "pack": "web-creative",
-      "kind": "skills-cli",
-      "source": "oso95/scroll-world",
-      "license": "upstream",
-      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
-    },
-    {
-      "id": "modern-web-guidance",
-      "pack": "web-creative",
-      "kind": "antigravity-plugin",
-      "source": "modern-web-guidance-plugin",
-      "license": "upstream",
-      "agents": ["antigravity"]
-    },
-    {
-      "id": "chrome-devtools-suite",
-      "pack": "web-creative",
-      "kind": "antigravity-plugin",
-      "source": "chrome-devtools-plugin",
-      "description": "chrome-devtools, a11y-debugging, debug-optimize-lcp, cookie-debugging, memory-leak-debugging, inspect-in-devtools, troubleshooting.",
-      "license": "upstream",
-      "agents": ["antigravity"]
-    },
-    {
-      "id": "chrome-extensions",
-      "pack": "web-creative",
-      "kind": "antigravity-plugin",
-      "source": "modern-web-guidance-plugin",
-      "license": "upstream",
-      "agents": ["antigravity"]
-    },
-    {
-      "id": "hyperframes-suite",
-      "pack": "video-motion",
-      "kind": "skills-cli",
-      "source": "heygen-com/hyperframes",
-      "description": "hyperframes, hyperframes-cli, hyperframes-registry, media-use, reverse-any-video, style-sampling, watch.",
-      "license": "upstream",
-      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
-    },
-    {
-      "id": "video-motion-studio",
-      "pack": "video-motion",
-      "kind": "antigravity-plugin",
-      "source": "video-motion-studio",
-      "description": "Blender, Remotion, GSAP, Three.js, Earshot, anatomy-3d, dream-loop, openmontage, motionmaxxing, video-shotcraft.",
-      "license": "upstream",
-      "agents": ["antigravity"]
-    },
-    {
-      "id": "n8n-suite",
-      "pack": "automation",
-      "kind": "skills-cli",
-      "source": "czlonkowski/n8n-skills",
-      "description": "12 skills de n8n (agents, code-javascript, code-nodes, credentials-and-security, debugging, error-handling, expression-syntax, mcp-tools-expert, node-configuration, validation-expert, workflow-lifecycle, workflow-patterns).",
-      "license": "upstream",
-      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
-    },
-    {
-      "id": "home-assistant-suite",
-      "pack": "automation",
-      "kind": "skills-cli",
-      "source": "homeassistant-ai/skills",
-      "description": "home-assistant-best-practices, home-assistant-manager, home-assistant-automation, mcp-hass.",
-      "license": "upstream",
-      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
-    },
-    {
-      "id": "omni-suite",
-      "pack": "automation",
-      "kind": "skills-cli",
-      "source": "cheaper-inference/OmniRoute",
-      "description": "omni-mcp y omni-combos-routing.",
-      "license": "upstream",
-      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
-    },
-    {
-      "id": "reverse-engineer-anything",
-      "pack": "security-re",
-      "kind": "skills-cli",
-      "source": "morluto/rea",
-      "license": "upstream",
-      "agents": ["antigravity", "claude", "cursor", "codex", "opencode", "freebuff"]
-    },
-    {
-      "id": "google-cloud-suite",
-      "pack": "cloud-workspace",
-      "kind": "antigravity-plugin",
-      "source": "google-cloud-developer",
-      "description": "gcloud, finding-google-skills, google-cloud-recipe-auth, google-cloud-recipe-onboarding, retrieving-developer-knowledge.",
-      "license": "upstream",
-      "agents": ["antigravity"]
-    },
-    {
-      "id": "context7-mcp",
-      "pack": "cloud-workspace",
-      "kind": "antigravity-plugin",
-      "source": "context7",
-      "license": "upstream",
-      "agents": ["antigravity"]
-    },
-    {
-      "id": "gdrive",
-      "pack": "cloud-workspace",
-      "kind": "antigravity-plugin",
-      "source": "gdrive",
-      "license": "upstream",
-      "agents": ["antigravity"]
     }
   ]
 }

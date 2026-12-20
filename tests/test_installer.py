@@ -256,8 +256,11 @@ class TestInstallerAndAdapters(unittest.TestCase):
             self.assertEqual(drift_ok["status"], "ok")
 
             # Tamper with an installed managed file -> doctor reports drift warning
-            hook_file = fake_home / ".agents" / "hooks" / "pre_tool_guard.py"
-            hook_file.write_text("# modified locally\n", encoding="utf-8")
+            # (Freebuff does not install dead lifecycle hooks; check rule file instead)
+            self.assertFalse((fake_home / ".agents" / "hooks" / "stop_verify_gate.py").exists())
+            self.assertFalse((fake_home / ".agents" / "hooks" / "session_context.py").exists())
+            rule_file = fake_home / ".agents" / "rules" / "engram-mandatory.md"
+            rule_file.write_text("# modified locally\n", encoding="utf-8")
             doc_drift = subprocess.run(
                 ["bash", str(DOCTOR_SH), "--agent", "freebuff", "--json"],
                 env=env, capture_output=True, text=True, check=False,
@@ -352,15 +355,24 @@ class TestInstallerAndAdapters(unittest.TestCase):
         manifest = json.loads((ROOT_DIR / "skills" / "manifest.json").read_text(encoding="utf-8"))
         skills = manifest.get("skills", [])
         self.assertTrue(skills)
-        local_mirrors = [s.get("id") for s in skills if s.get("kind") == "local-mirror"]
-        self.assertEqual(local_mirrors, [], f"Unexpected local-mirror entries: {local_mirrors}")
+        self.assertEqual(manifest.get("profiles", {}).get("full"), ["core"])
+        self.assertNotIn("dependencies", manifest)
+        bad_kinds = [s.get("id") for s in skills if s.get("kind") in ("local-mirror", "antigravity-plugin")]
+        self.assertEqual(bad_kinds, [], f"Unexpected non-portable entries: {bad_kinds}")
         cli_entries = [s for s in skills if s.get("kind") == "skills-cli"]
-        self.assertGreaterEqual(len(cli_entries), 10)
+        self.assertGreaterEqual(len(cli_entries), 5)
         for entry in cli_entries:
             src = str(entry.get("source", ""))
             parts = src.split("/")
             self.assertEqual(len(parts), 2, f"Expected owner/repo for {entry.get('id')}: {src}")
             self.assertTrue(parts[0] and parts[1], f"Empty owner or repo in {src}")
+
+        packs_example = json.loads((ROOT_DIR / "skills" / "packs.example.json").read_text(encoding="utf-8"))
+        for entry in packs_example.get("skills", []):
+            if entry.get("kind") == "skills-cli":
+                src = str(entry.get("source", ""))
+                parts = src.split("/")
+                self.assertEqual(len(parts), 2, f"Expected owner/repo in packs.example.json: {entry.get('id')}: {src}")
 
     def test_egm_full_plugin_install_and_symlinks_for_antigravity_and_freebuff(self) -> None:
         with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as egm_src_tmp:
@@ -561,13 +573,14 @@ class TestInstallerAndAdapters(unittest.TestCase):
 
             oc_cfg = json.loads((fake_home / ".config" / "opencode" / "opencode.json").read_text(encoding="utf-8"))
             self.assertEqual(oc_cfg["mcp"]["context7"]["type"], "local")
-            self.assertEqual(oc_cfg["mcp"]["context7"]["environment"]["CONTEXT7_API_KEY"], "${CONTEXT7_API_KEY}")
+            self.assertEqual(oc_cfg["mcp"]["context7"]["environment"]["CONTEXT7_API_KEY"], "{env:CONTEXT7_API_KEY}")
             self.assertEqual(oc_cfg["mcp"]["codegraph"]["command"], ["codegraph", "serve"])
 
             codex_toml = (fake_home / ".codex" / "config.toml").read_text(encoding="utf-8")
             self.assertIn("[mcp_servers.context7]", codex_toml)
             self.assertIn("[mcp_servers.codegraph]", codex_toml)
-            self.assertIn('CONTEXT7_API_KEY = "${CONTEXT7_API_KEY}"', codex_toml)
+            self.assertIn('env_vars = ["CONTEXT7_API_KEY"]', codex_toml)
+            self.assertNotIn("[mcp_servers.context7.env]", codex_toml)
 
             # Re-run to verify idempotency
             r2 = self._run_install(args, fake_home)
@@ -605,6 +618,339 @@ class TestInstallerAndAdapters(unittest.TestCase):
     def test_repo_hygiene_passes(self) -> None:
         proc = subprocess.run([sys.executable, str(HYGIENE_PY)], capture_output=True, text=True, check=False)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_dry_run_nonexistent_project_creates_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            proj = Path(tmp) / "does-not-exist" / "repo"
+            r = self._run_install(["--agent", "all", "--project", str(proj), "--dry-run"], fake_home)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertFalse(proj.exists())
+            self.assertFalse(fake_home.exists())
+
+    def test_paths_with_spaces_quoted_and_doctor_strict_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home with spaces"
+            fake_home.mkdir(parents=True)
+            proj = Path(tmp) / "my repo project"
+            proj.mkdir(parents=True)
+            subprocess.run(["git", "init", "-b", "main"], cwd=proj, check=True, capture_output=True)
+            r = self._run_install(
+                ["--agent", "antigravity", "--project", str(proj), "--no-skills", "--with-mcp"],
+                fake_home,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            hooks_json = json.loads((proj / ".agents" / "hooks.json").read_text(encoding="utf-8"))
+            cmd = hooks_json["pre-tool-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+            self.assertIn("'", cmd)
+            env = os.environ.copy()
+            env["HOME"] = str(fake_home)
+            doc = subprocess.run(
+                ["bash", str(DOCTOR_SH), "--agent", "antigravity", "--project", str(proj), "--strict", "--json"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
+            summary = json.loads(doc.stdout)["summary"]
+            self.assertEqual(summary["errors"], 0)
+            self.assertEqual(summary["missing"], 0)
+
+    def test_antigravity_hooks_merge_preserves_custom_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp)
+            ag_dir = fake_home / ".gemini" / "config"
+            ag_dir.mkdir(parents=True)
+            (ag_dir / "hooks.json").write_text(
+                json.dumps({"my-custom-hook": {"enabled": True, "Stop": []}}) + "\n",
+                encoding="utf-8",
+            )
+            r = self._run_install(["--agent", "antigravity", "--global", "--no-skills"], fake_home)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            merged = json.loads((ag_dir / "hooks.json").read_text(encoding="utf-8"))
+            self.assertIn("my-custom-hook", merged)
+            self.assertIn("pre-tool-guard", merged)
+            self.assertIn("session-context", merged)
+            self.assertIn("stop-verify-gate", merged)
+
+    def test_no_skills_with_egm_installs_egm_only(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as egm_src_tmp:
+            fake_home = Path(home_tmp)
+            egm_src = Path(egm_src_tmp)
+            (egm_src / "agents").mkdir(parents=True)
+            (egm_src / "skills" / "egm-review").mkdir(parents=True)
+            (egm_src / "plugin.json").write_text('{"name":"egm"}\n', encoding="utf-8")
+            (egm_src / "agents" / "design_critic.md").write_text("---\nname: egm-design\n---\n", encoding="utf-8")
+            (egm_src / "skills" / "egm-review" / "SKILL.md").write_text(
+                "---\nname: egm-review\ndescription: Review\n---\n", encoding="utf-8"
+            )
+            r = self._run_install(
+                ["--agent", "freebuff", "--global", "--no-skills", "--with-egm", "--egm-source", str(egm_src)],
+                fake_home,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertFalse((fake_home / ".agents" / "skills" / "gauntlet-loop").exists())
+            link = fake_home / ".agents" / "skills" / "egm-review"
+            self.assertTrue(link.is_symlink())
+            self.assertFalse(Path(os.readlink(link)).is_absolute(), "Expected relative symlink")
+            self.assertTrue((fake_home / ".agents" / "plugins" / "egm" / "plugin.json").is_file())
+
+    def test_codex_project_install_and_doctor_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp, tempfile.TemporaryDirectory() as proj_tmp:
+            fake_home = Path(home_tmp)
+            proj = Path(proj_tmp)
+            subprocess.run(["git", "init", "-b", "main"], cwd=proj, check=True, capture_output=True)
+            r = self._run_install(
+                ["--agent", "codex", "--project", str(proj), "--no-skills", "--with-mcp"],
+                fake_home,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            env = os.environ.copy()
+            env["HOME"] = str(fake_home)
+            doc = subprocess.run(
+                ["bash", str(DOCTOR_SH), "--agent", "codex", "--project", str(proj), "--strict", "--json"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(doc.returncode, 0, doc.stdout + doc.stderr)
+            summary = json.loads(doc.stdout)["summary"]
+            self.assertEqual(summary["errors"], 0)
+            self.assertEqual(summary["missing"], 0)
+
+    def test_copy_egm_bundle_rejects_ancestor_and_self_destination(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp) / "root"
+            src = parent / "egm"
+            (src / "agents").mkdir(parents=True)
+            (src / "skills" / "egm-review").mkdir(parents=True)
+            (src / "plugin.json").write_text('{"name":"egm"}\n', encoding="utf-8")
+            (src / "skills" / "egm-review" / "SKILL.md").write_text("---\nname: egm-review\n---\n", encoding="utf-8")
+
+            env = os.environ.copy()
+            env["HOME"] = tmp
+            for bad_dst in (src, parent):
+                proc = subprocess.run(
+                    [
+                        "bash",
+                        str(ROOT_DIR / "scripts" / "install-skills.sh"),
+                        "--dest",
+                        str(Path(tmp) / "skills"),
+                        "--egm-dest",
+                        str(bad_dst),
+                        "--agent",
+                        "freebuff",
+                        "--egm-only",
+                        "--egm-source",
+                        str(src),
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(proc.returncode, 0, f"Expected failure for dst={bad_dst}")
+                self.assertTrue((src / "plugin.json").is_file(), "Source bundle must never be deleted")
+
+    def test_extra_manifest_and_mcp_template_merge(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp)
+            dry = self._run_install(
+                [
+                    "--agent",
+                    "all",
+                    "--manifest",
+                    str(ROOT_DIR / "skills" / "packs.example.json"),
+                    "--pack",
+                    "core,web-creative",
+                    "--dry-run",
+                ],
+                fake_home,
+            )
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertEqual(dry.stdout.count("dutraroberto/10k-websites-skill"), 1)
+            self.assertIn("oso95/scroll-world", dry.stdout)
+
+            r = self._run_install(
+                [
+                    "--agent",
+                    "freebuff",
+                    "--global",
+                    "--no-skills",
+                    "--mcp-template",
+                    str(ROOT_DIR / "mcp" / "optional_mcps.example.json"),
+                    "--with-optional-mcps",
+                    "context7,blender",
+                ],
+                fake_home,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            fb_mcp = json.loads((fake_home / ".agents" / "mcp.json").read_text(encoding="utf-8"))
+            self.assertIn("context7", fb_mcp["mcpServers"])
+            self.assertIn("blender", fb_mcp["mcpServers"])
+
+    def test_restore_backup_vs_restore_orig(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp)
+            fb_dir = fake_home / ".agents"
+            fb_dir.mkdir(parents=True)
+            mcp_file = fb_dir / "mcp.json"
+            v0 = json.dumps({"mcpServers": {"v0": {"command": "echo", "args": []}}}) + "\n"
+            v1 = json.dumps({"mcpServers": {"v1": {"command": "echo", "args": []}}}) + "\n"
+            mcp_file.write_text(v0, encoding="utf-8")
+
+            r1 = self._run_install(["--agent", "freebuff", "--global", "--no-skills", "--with-mcp"], fake_home)
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            self.assertTrue((fb_dir / "mcp.json.bak.orig").is_file())
+            self.assertEqual((fb_dir / "mcp.json.bak.orig").read_text(encoding="utf-8"), v0)
+
+            # Simulate user edit after install, then re-install
+            mcp_file.write_text(v1, encoding="utf-8")
+            r2 = self._run_install(["--agent", "freebuff", "--global", "--no-skills", "--with-mcp"], fake_home)
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+
+            # --restore-backup restores v1 (newest .bak.<ts>), NOT v0 (.bak.orig)
+            un_ts = self._run_install(["--uninstall", "--agent", "freebuff", "--global", "--restore-backup"], fake_home)
+            self.assertEqual(un_ts.returncode, 0, un_ts.stdout + un_ts.stderr)
+            self.assertIn("v1", mcp_file.read_text(encoding="utf-8"))
+
+            # --restore-orig explicitly restores v0 (.bak.orig)
+            un_orig = self._run_install(["--uninstall", "--agent", "freebuff", "--global", "--restore-orig"], fake_home)
+            self.assertEqual(un_orig.returncode, 0, un_orig.stdout + un_orig.stderr)
+            self.assertEqual(mcp_file.read_text(encoding="utf-8"), v0)
+
+    def test_uninstall_autodetects_and_removes_only_harness_mcp_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as home_tmp:
+            fake_home = Path(home_tmp)
+            fb_dir = fake_home / ".agents"
+            fb_dir.mkdir(parents=True)
+            mcp_file = fb_dir / "mcp.json"
+            mcp_file.write_text(
+                json.dumps({"mcpServers": {"existing": {"command": "echo", "args": []}}}) + "\n",
+                encoding="utf-8",
+            )
+            r = self._run_install(["--agent", "freebuff", "--global", "--no-skills", "--with-mcp"], fake_home)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            # Omit --agent on uninstall -> must auto-detect freebuff
+            un = self._run_install(["--uninstall", "--global"], fake_home)
+            self.assertEqual(un.returncode, 0, un.stdout + un.stderr)
+            self.assertFalse((fb_dir / ".harness-propio-state.freebuff.json").exists())
+            after = json.loads(mcp_file.read_text(encoding="utf-8"))
+            self.assertIn("existing", after["mcpServers"])
+            self.assertNotIn("engram", after["mcpServers"])
+
+    def test_git_hooks_chain_idempotent_worktree_and_restore_prev_hooks_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            fake_home.mkdir()
+            main_repo = Path(tmp) / "main-repo"
+            wt_repo = Path(tmp) / "wt-repo"
+            env = os.environ.copy()
+            env.update({
+                "HOME": str(fake_home),
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            })
+            subprocess.run(["git", "init", "-b", "main", str(main_repo)], env=env, check=True, capture_output=True)
+            (main_repo / "README.md").write_text("# init\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(main_repo), "add", "README.md"], env=env, check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(main_repo), "commit", "-m", "init"], env=env, check=True, capture_output=True)
+            subprocess.run(
+                ["git", "-C", str(main_repo), "worktree", "add", "-b", "feat/wt", str(wt_repo)],
+                env=env, check=True, capture_output=True,
+            )
+            self.assertTrue((wt_repo / ".git").is_file(), "Worktree .git should be a file")
+
+            custom_hooks = wt_repo / ".custom-hooks"
+            custom_hooks.mkdir()
+            marker = wt_repo / ".custom_ran"
+            ch = custom_hooks / "pre-commit"
+            ch.write_text(f"#!/usr/bin/env bash\ntouch '{marker}'\n", encoding="utf-8")
+            ch.chmod(0o755)
+            subprocess.run(["git", "-C", str(wt_repo), "config", "core.hooksPath", ".custom-hooks"], env=env, check=True)
+
+            # Install twice on worktree (idempotent, no recursion)
+            for _ in range(2):
+                r = self._run_install(
+                    ["--agent", "freebuff", "--project", str(wt_repo), "--no-skills", "--with-mcp"],
+                    fake_home,
+                )
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+            (wt_repo / "note.md").write_text("ok\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(wt_repo), "add", "note.md"], env=env, check=True, capture_output=True)
+            ok = subprocess.run(
+                ["git", "-C", str(wt_repo), "commit", "-m", "feat: note"],
+                env=env, capture_output=True, text=True, check=False, timeout=15,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertTrue(marker.is_file(), "Previous core.hooksPath hook must run")
+
+            # Uninstall restores .custom-hooks
+            un = self._run_install(["--uninstall", "--agent", "freebuff", "--project", str(wt_repo)], fake_home)
+            self.assertEqual(un.returncode, 0, un.stdout + un.stderr)
+            hp = subprocess.run(
+                ["git", "-C", str(wt_repo), "config", "--get", "core.hooksPath"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(hp.stdout.strip(), ".custom-hooks")
+
+    def test_config_merge_backslash_safe_and_preserves_mode(self) -> None:
+        sys.path.insert(0, str(ROOT_DIR / "scripts"))
+        import config_merge  # noqa: E402
+        import stat as stat_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "mcp.json"
+            p.write_text('{"mcpServers": {}}\n', encoding="utf-8")
+            p.chmod(0o600)
+            config_merge.merge_mcp_json(p, "mcpServers", "engram", {"command": "engram", "args": ["mcp"]})
+            self.assertEqual(stat_mod.S_IMODE(p.stat().st_mode), 0o600)
+
+            md = Path(tmp) / "AGENTS.md"
+            src = Path(tmp) / "src.md"
+            src.write_text(r"Regex literal \1 and \n stay literal." + "\n", encoding="utf-8")
+            config_merge.merge_markdown_section(md, src)
+            config_merge.merge_markdown_section(md, src)
+            self.assertIn(r"\1 and \n", md.read_text(encoding="utf-8"))
+
+    def test_cursor_mdc_drift_detects_source_change(self) -> None:
+        sys.path.insert(0, str(ROOT_DIR / "scripts"))
+        import lifecycle  # noqa: E402
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "rules").mkdir(parents=True)
+            src = repo / "rules" / "demo.md"
+            src.write_text("v1\n", encoding="utf-8")
+            dest = Path(tmp) / "cursor" / "rules" / "demo.mdc"
+            dest.parent.mkdir(parents=True)
+            dest.write_text("rendered v1\n", encoding="utf-8")
+            state = Path(tmp) / "state.json"
+            lifecycle.record_state(
+                repo,
+                "cursor",
+                "global",
+                state,
+                [],
+                managed_files_extra={
+                    "generated:rules/demo.mdc": {
+                        "dest": str(dest.resolve()),
+                        "sha256": lifecycle.sha256_file(dest),
+                        "source": "rules/demo.md",
+                        "sourceSha256": lifecycle.sha256_file(src),
+                    }
+                },
+            )
+            self.assertEqual(lifecycle.check_drift(repo, state)["status"], "ok")
+            src.write_text("v2\n", encoding="utf-8")
+            drift = lifecycle.check_drift(repo, state)
+            self.assertEqual(drift["status"], "drift")
+            self.assertIn("generated:rules/demo.mdc", drift["outdated"])
 
 
 if __name__ == "__main__":
