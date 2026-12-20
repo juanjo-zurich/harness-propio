@@ -45,6 +45,8 @@ WRITE_TOOL_NAMES = frozenset({
 })
 DOC_BASENAMES = frozenset({"license", "license.md", "license.txt", ".gitignore"})
 GAUNTLET_MARKERS = ("blind_pair.py", "gauntlet-loop")
+SUBAGENT_TOOL_NAMES = frozenset({"invoke_subagent", "agent", "task", "spawn_agent"})
+GOLDFISH_MARKERS = ("egm-", "goldfish")
 
 
 def get_egm_min_files() -> int:
@@ -179,6 +181,25 @@ def _extract_write_path(args: dict[str, Any]) -> str:
             if unquoted:
                 return unquoted
     return ""
+
+
+def _is_final_design_path(path: str) -> bool:
+    normalized = path.replace("\\", "/").lower()
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    in_designs = normalized.startswith("docs/designs/") or "/docs/designs/" in normalized
+    return in_designs and normalized.endswith(".md")
+
+
+def _is_goldfish_subagent_call(name: str, args: dict[str, Any]) -> bool:
+    if name not in SUBAGENT_TOOL_NAMES:
+        return False
+    for value in args.values():
+        if isinstance(value, str):
+            low = _unquote_arg(value).lower()
+            if any(marker in low for marker in GOLDFISH_MARKERS):
+                return True
+    return False
 
 
 def _is_egm_doc_path(path: str) -> bool:
@@ -487,6 +508,10 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
         "turn_code_edit_idx": -1,
         "last_egm_doc_idx": -1,
         "turn_egm_doc_idx": -1,
+        "last_goldfish_idx": -1,
+        "turn_goldfish_idx": -1,
+        "last_final_design_idx": -1,
+        "turn_final_design_idx": -1,
         "turn_code_files": set(),
         "all_code_files": set(),
         "is_gauntlet_turn": False,
@@ -521,6 +546,8 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
                     state["turn_edit_idx"] = -1
                     state["turn_code_edit_idx"] = -1
                     state["turn_egm_doc_idx"] = -1
+                    state["turn_goldfish_idx"] = -1
+                    state["turn_final_design_idx"] = -1
                     state["turn_code_files"] = set()
                     state["is_gauntlet_turn"] = False
                     state["turn_verify_idx"] = -1
@@ -537,6 +564,9 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
                         state["last_edit_idx"] = seq
                         state["turn_edit_idx"] = seq
                         write_path = _extract_write_path(args)
+                        if write_path and _is_final_design_path(write_path):
+                            state["last_final_design_idx"] = seq
+                            state["turn_final_design_idx"] = seq
                         if write_path and _is_egm_doc_path(write_path):
                             state["last_egm_doc_idx"] = seq
                             state["turn_egm_doc_idx"] = seq
@@ -547,6 +577,10 @@ def inspect_transcript_activity(transcript_path: str, verify_rel_path: str | Non
                                 norm_path = write_path.replace("\\", "/")
                                 state["turn_code_files"].add(norm_path)
                                 state["all_code_files"].add(norm_path)
+                    elif _is_goldfish_subagent_call(name, args):
+                        if not has_error:
+                            state["last_goldfish_idx"] = seq
+                            state["turn_goldfish_idx"] = seq
                     elif _is_engram_save_call(name, args):
                         if not has_error:
                             state["last_engram_save_idx"] = seq
@@ -686,13 +720,27 @@ def evaluate_stop(payload: dict[str, Any]) -> dict[str, str]:
             if (activity["exists"] and activity["has_user_turns"])
             else activity["is_gauntlet_session"]
         )
+        # 3A. Anti-fake: a final design written without fresh-context Goldfish reviewers.
+        if activity["exists"] and not is_gauntlet:
+            wrote_final_design = (
+                activity["turn_final_design_idx"] > -1
+                if activity["has_user_turns"]
+                else activity["last_final_design_idx"] > -1
+            )
+            if wrote_final_design and activity["last_goldfish_idx"] == -1:
+                reasons.append(
+                    "Has escrito un diseño en `docs/designs/` sin lanzar revisores Goldfish en contexto fresco: "
+                    "lee `plugins/egm/skills/egm-review/SKILL.md` y ejecuta los subagentes Goldfish "
+                    "(`egm-synthesizer`, `egm-zoom-out`, `egm-design`, `egm-implementation-readiness`) "
+                    "antes de cerrarlo (excepción: `HARNESS_EGM_ENFORCE=0`)."
+                )
         if min_files > 0 and not is_gauntlet:
             if activity["exists"] and activity["has_user_turns"]:
                 edited_count = len(activity["turn_code_files"])
-                egm_updated = activity["turn_egm_doc_idx"] > -1
+                egm_updated = activity["turn_egm_doc_idx"] > -1 or activity["turn_goldfish_idx"] > -1
             elif activity["exists"]:
                 edited_count = len(activity["all_code_files"])
-                egm_updated = activity["last_egm_doc_idx"] > -1
+                egm_updated = activity["last_egm_doc_idx"] > -1 or activity["last_goldfish_idx"] > -1
             else:
                 edited_count = len(_list_modified_code_files(repo_root))
                 egm_updated = False
@@ -700,7 +748,8 @@ def evaluate_stop(payload: dict[str, Any]) -> dict[str, str]:
                 if not has_egm_artifacts(repo_root):
                     reasons.append(
                         f"Has editado {edited_count} archivos de código sin especificación EGM (`docs/designs/`): "
-                        "inicia `/egm:egm-brainstorm` -> `/egm:egm-draft` -> `/egm:egm-review` (revisores Goldfish) "
+                        "lee `plugins/egm/skills/egm-brainstorm/SKILL.md` -> `egm-draft` -> `egm-review` "
+                        "y lanza los revisores Goldfish (`/egm:egm-brainstorm` -> `/egm:egm-draft` -> `/egm:egm-review`) "
                         "para cambios grandes, o confirma con el usuario (`HARNESS_EGM_MIN_FILES=0`)."
                     )
                 elif not egm_updated and not is_egm_designs_dirty(repo_root):

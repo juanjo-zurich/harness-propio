@@ -12,6 +12,7 @@ import re
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 DISABLED_VALUES = frozenset({"0", "false", "no", "off"})
@@ -470,6 +471,125 @@ def inspect_shell_command(command: str, cwd: str) -> dict[str, str]:
     return {}
 
 
+_EGM_DOC_BASENAMES = frozenset({"license", "license.md", "license.txt", ".gitignore"})
+
+
+def _egm_enforce_disabled() -> bool:
+    return os.environ.get("HARNESS_EGM_ENFORCE", "1").strip().lower() in DISABLED_VALUES
+
+
+def _get_egm_min_files() -> int:
+    raw = os.environ.get("HARNESS_EGM_MIN_FILES", "4").strip()
+    try:
+        val = int(raw)
+        return val if val >= 0 else 4
+    except ValueError:
+        return 4
+
+
+def _is_pure_doc_path(rel_path: str) -> bool:
+    norm = rel_path.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    low = norm.lower()
+    if low.startswith("docs/designs/") or "/docs/designs/" in low:
+        return True
+    base = os.path.basename(low)
+    return base.endswith(".md") or base in _EGM_DOC_BASENAMES
+
+
+def _find_git_root_for_path(path: str, payload: dict[str, Any]) -> str | None:
+    candidates: list[str] = []
+    if path and os.path.isabs(path):
+        probe = Path(path).parent
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        if probe.is_dir():
+            candidates.append(str(probe))
+    raw_cwd = payload.get("cwd")
+    if isinstance(raw_cwd, str) and raw_cwd:
+        candidates.append(raw_cwd)
+    ws_paths = payload.get("workspacePaths")
+    if isinstance(ws_paths, list) and ws_paths and isinstance(ws_paths[0], str):
+        candidates.append(ws_paths[0])
+    for cand in candidates:
+        if not os.path.isdir(cand):
+            continue
+        try:
+            res = subprocess.run(
+                ["git", "rev-parse", "--show-toplevel"],
+                cwd=cand,
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    return None
+
+
+def _repo_has_egm_artifacts(repo_root: str) -> bool:
+    designs = Path(repo_root) / "docs" / "designs"
+    if designs.is_dir() and any(designs.glob("*.md")):
+        return True
+    return any((Path(repo_root) / n).is_file() for n in ("concepts_brief.md", "design_draft.md"))
+
+
+def _check_egm_write_gate(path: str, payload: dict[str, Any]) -> dict[str, str]:
+    """Asks for confirmation when the Nth code file is edited without an EGM spec."""
+    if _egm_enforce_disabled():
+        return {}
+    min_files = _get_egm_min_files()
+    if min_files <= 0 or not path or _is_pure_doc_path(path):
+        return {}
+    repo_root = _find_git_root_for_path(path, payload)
+    if not repo_root or _repo_has_egm_artifacts(repo_root):
+        return {}
+    try:
+        res = subprocess.run(
+            ["git", "status", "--porcelain", "-uall"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    code_files: set[str] = set()
+    for line in res.stdout.splitlines():
+        if len(line) < 4:
+            continue
+        part = line[3:].strip()
+        if " -> " in part:
+            part = part.split(" -> ", 1)[1].strip()
+        part = part.strip('"')
+        if part and not _is_pure_doc_path(part):
+            code_files.add(part)
+    target = path
+    if os.path.isabs(path):
+        try:
+            target = os.path.relpath(os.path.realpath(path), os.path.realpath(repo_root))
+        except ValueError:
+            target = path
+    if not target.startswith(".."):
+        code_files.add(target.replace("\\", "/"))
+    if len(code_files) >= min_files:
+        return {
+            "decision": "force_ask",
+            "reason": (
+                f"Confirmación EGM requerida: vas a editar {len(code_files)} archivos de código sin "
+                "especificación en `docs/designs/`. Lee `plugins/egm/skills/egm-brainstorm/SKILL.md` -> "
+                "`egm-draft` -> `egm-review` (revisores Goldfish) antes de continuar, o aprueba si es "
+                "`/gauntlet-loop` / excepción (`HARNESS_EGM_ENFORCE=0`)."
+            ),
+        }
+    return {}
+
+
 def evaluate_pre_tool_use(payload: dict[str, Any]) -> dict[str, str]:
     """Evaluates a PreToolUse stdin payload and returns the protojson output dict."""
     if hooks_disabled():
@@ -504,7 +624,7 @@ def evaluate_pre_tool_use(payload: dict[str, Any]) -> dict[str, str]:
                         "Usa variables de entorno o !secret."
                     ),
                 }
-        return {}
+        return _check_egm_write_gate(path, payload)
 
     if tool_name == "run_command":
         command = ""

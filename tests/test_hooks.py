@@ -269,6 +269,57 @@ class TestPreToolGuard(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(out, {})
 
+    def test_egm_write_gate_forces_ask_on_fourth_code_file_and_respects_overrides(self) -> None:
+        with init_temp_git_repo("feat/egm") as tmp:
+            repo = Path(tmp)
+            for name in ("a.py", "b.py", "c.py"):
+                (repo / name).write_text("x = 1\n", encoding="utf-8")
+
+            # Editing an already-tracked/untracked 3rd file or a Markdown doc -> allowed
+            rc, out, _ = run_hook(
+                PRE_TOOL_SCRIPT,
+                {"toolCall": {"name": "edit_file", "args": {"Path": str(repo / "c.py"), "Replacement": "x = 2"}}, "cwd": tmp},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {})
+
+            rc, out, _ = run_hook(
+                PRE_TOOL_SCRIPT,
+                {"toolCall": {"name": "write_file", "args": {"Path": str(repo / "README.md"), "Content": "# Hi"}}, "cwd": tmp},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {})
+
+            # 4th distinct code file without docs/designs/ -> force_ask
+            rc, out, _ = run_hook(
+                PRE_TOOL_SCRIPT,
+                {"toolCall": {"name": "write_file", "args": {"Path": str(repo / "d.py"), "Content": "x = 1"}}, "cwd": tmp},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out.get("decision"), "force_ask")
+            self.assertIn("docs/designs/", out.get("reason", ""))
+            self.assertIn("egm-brainstorm", out.get("reason", ""))
+
+            # Overrides disable EGM gate
+            for override in ({"HARNESS_EGM_ENFORCE": "0"}, {"HARNESS_EGM_MIN_FILES": "0"}):
+                rc, out, _ = run_hook(
+                    PRE_TOOL_SCRIPT,
+                    {"toolCall": {"name": "write_file", "args": {"Path": str(repo / "d.py"), "Content": "x = 1"}}, "cwd": tmp},
+                    extra_env=override,
+                )
+                self.assertEqual(rc, 0)
+                self.assertEqual(out, {})
+
+            # Once docs/designs/spec.md exists -> allowed
+            (repo / "docs" / "designs").mkdir(parents=True)
+            (repo / "docs" / "designs" / "spec.md").write_text("# Spec\n", encoding="utf-8")
+            rc, out, _ = run_hook(
+                PRE_TOOL_SCRIPT,
+                {"toolCall": {"name": "write_file", "args": {"Path": str(repo / "d.py"), "Content": "x = 1"}}, "cwd": tmp},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {})
+
     def test_fails_open_on_malformed_json(self) -> None:
         rc, out, _ = run_hook(PRE_TOOL_SCRIPT, "{not-valid-json")
         self.assertEqual(rc, 0)
@@ -703,6 +754,57 @@ class TestStopVerifyAndEngramGate(unittest.TestCase):
             rc, out, _ = run_hook(
                 STOP_SCRIPT,
                 {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(tg)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {"decision": "allow"})
+
+    def test_stop_blocks_final_design_without_goldfish_subagent(self) -> None:
+        with init_temp_git_repo() as tmp, tempfile.TemporaryDirectory() as engram_dir:
+            repo = Path(tmp)
+            design_path = f'"{repo}/docs/designs/feature.md"'
+
+            # 1. Writing docs/designs/feature.md without any Goldfish subagent -> blocked
+            t_no_gf = write_transcript(
+                Path(engram_dir) / "t_no_gf.jsonl",
+                [
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "design feature"},
+                    {"tool_calls": [{"name": "write_file", "args": {"Path": design_path}}]},
+                    {"tool_calls": [{"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}]},
+                ],
+            )
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(t_no_gf)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out.get("decision"), "continue")
+            self.assertIn("Goldfish", out.get("reason", ""))
+            self.assertIn("egm-review/SKILL.md", out.get("reason", ""))
+
+            # 2. HARNESS_EGM_ENFORCE=0 bypasses Goldfish check
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(t_no_gf)},
+                extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1", "HARNESS_EGM_ENFORCE": "0"},
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, {"decision": "allow"})
+
+            # 3. With Goldfish subagent invoked in session -> allowed
+            t_with_gf = write_transcript(
+                Path(engram_dir) / "t_with_gf.jsonl",
+                [
+                    {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "design feature"},
+                    {"tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": '"egm-synthesizer"', "Role": '"Goldfish Reviewer"'}}]},
+                    {"tool_calls": [{"name": "write_file", "args": {"Path": design_path}}]},
+                    {"tool_calls": [{"name": "call_mcp_tool", "args": {"ServerName": '"engram"', "ToolName": '"mem_save"'}}]},
+                ],
+            )
+            rc, out, _ = run_hook(
+                STOP_SCRIPT,
+                {"terminationReason": "NO_TOOL_CALL", "cwd": tmp, "transcriptPath": str(t_with_gf)},
                 extra_env={"ENGRAM_DATA_DIR": engram_dir, "ENGRAM_FORCE_ENABLE": "1"},
             )
             self.assertEqual(rc, 0)

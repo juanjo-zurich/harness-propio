@@ -22,6 +22,15 @@ Activa **EGM (`google/elephant-goldfish-model`)** siguiendo el ciclo **Elephant 
 4. **`/egm:egm-resolve`** → resuelve hallazgos con el usuario y guarda el diseño aprobado en `docs/designs/`.
 5. En proyectos nuevos, crea `scripts/verify.sh` adaptado desde `hooks/verify.template.sh`; tras implementar cambios grandes sobre código documentado, ejecuta **`/egm:egm-drift-report`** (o **`/egm:egm-bootstrap`** para documentar código existente).
 
+### Arranque autónomo (sin esperar a que el usuario escriba `/egm:...`)
+- Las skills oficiales de EGM declaran `disable-model-invocation: true`, así que no se cargan solas. En tareas de ≥ 4 archivos de código (salvo `/gauntlet-loop` explícito) **debes leer tú mismo** los `SKILL.md` del plugin instalado (`~/.gemini/config/plugins/egm/skills/egm-{brainstorm,draft,review,resolve,drift-report}/SKILL.md`, o `.agents/plugins/egm/skills/...` en proyecto) y seguirlos.
+- Lanza directamente los subagentes Goldfish registrados (`egm-synthesizer`, `egm-zoom-out`, `egm-comprehension`, `egm-design`, `egm-codebase-details`, `egm-implementation-readiness`) y detente solo en las puertas de aprobación humana antes de escribir código de producción.
+- **Cumplimiento determinista** (no se puede omitir a voluntad):
+  - `PreToolUse` pide confirmación al editar el 4.º archivo de código sin `docs/designs/`.
+  - `Stop` bloquea el cierre si se escribe un diseño en `docs/designs/` sin haber lanzado revisores Goldfish, o si se editan ≥ 4 archivos sin EGM.
+  - `git_pre_commit.py` bloquea commits de ≥ 4 archivos de código sin `docs/designs/`.
+  - Única excepción explícita: `HARNESS_EGM_ENFORCE=0` (decisión del usuario, nunca del agente por su cuenta).
+
 ## 4. Aislamiento Goldfish y degradación por agente
 - Una revisión Goldfish exige subagentes con contexto limpio (`invoke_subagent` en Antigravity, `Agent` en Claude Code, `spawn_agent` en Codex).
 - En agentes sin subagentes frescos (como Freebuff), **nunca** simules una revisión Goldfish en el mismo hilo: avisa al usuario, ejecuta auto-auditoría estructurada + `scripts/verify.sh` + `git_pre_commit.py`, o lanza `/egm-review` desde Antigravity, Claude Code o Codex.

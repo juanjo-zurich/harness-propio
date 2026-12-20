@@ -95,14 +95,14 @@ Escritos en **Python 3.9+ solo con librería estándar** y vinculados a rutas ab
   - Bloquea (`deny`) escritura directa en `.env` reales (permite `.env.example`/`.sample`/`.template`/`.dist`).
   - Bloquea secretos de alta confianza (claves PEM, tokens GitHub, AWS `AKIA`, Google `AIza`, OpenAI/Stripe live, Slack, JWT `HASS_TOKEN`) sin imprimir el secreto.
   - Bloquea comandos destructivos (`rm -rf /`, `~`, `.`, `..`, `mkfs`, `dd of=/dev/`, fork bombs, `curl/wget | sh`) y `git push --force` directo sobre `main`/`master`.
-  - Pide confirmación (`force_ask`) en `git commit`/`push` a `main`/`master`, `--no-verify`, `git reset --hard`, `git clean -f` y SQL `DROP`/`TRUNCATE`.
+  - Pide confirmación (`force_ask`) en `git commit`/`push` a `main`/`master`, `--no-verify`, `git reset --hard`, `git clean -f`, SQL `DROP`/`TRUNCATE` y al editar el 4.º archivo de código (`HARNESS_EGM_MIN_FILES`) sin especificación EGM en `docs/designs/`.
 - **`session_context.py` (`SessionStart`)**: Inyecta contexto compacto (<3.800 bytes UTF-8) con rama, `git status`, últimos commits, stack detectado, estado EGM (`docs/designs/`), observaciones recientes de Engram (solo lectura `?mode=ro`) y detector semi-automático de patrones repetidos (`revision_count >= 2` / `duplicate_count >= 2`).
-- **`stop_verify_gate.py` (`Stop`)**: Exige ejecutar `scripts/verify.sh` (comprobando el hash del estado en `.git/.verify_last_run`) o los checks auto-detectados del stack (ignorando el script por defecto de `npm init`), y exige `mem_save` en Engram tras editar código, con aislamiento por turno `USER_INPUT`.
+- **`stop_verify_gate.py` (`Stop`)**: Exige ejecutar `scripts/verify.sh` (comprobando el hash del estado en `.git/.verify_last_run`) o los checks auto-detectados del stack (ignorando el script por defecto de `npm init`), exige `mem_save` en Engram tras editar código, y **verifica de forma determinista EGM**: bloquea diseños escritos en `docs/designs/` sin haber lanzado revisores **Goldfish** (`invoke_subagent`/`Agent`/`spawn_agent` con `egm-*`) y exige EGM/drift al editar ≥ `HARNESS_EGM_MIN_FILES` archivos de código, con aislamiento por turno `USER_INPUT`.
 - **Control en tiempo de ejecución**: define `HARNESS_HOOKS_ENABLED=0` para desactivar temporalmente los hooks sin editar ninguna configuración.
 
 ### 2. Reglas (`rules/`)
 - `engram-mandatory.md`: lectura previa (`mem_search`) y guardado obligatorio (`mem_save`) sin secretos.
-- `egm-auto.md`: enrutado automático de EGM (*Elephant → Goldfish → Humano*) según el alcance real de la tarea.
+- `egm-auto.md`: enrutado autónomo de EGM (*Elephant → Goldfish → Humano*) leyendo `plugins/egm/skills/egm-*/SKILL.md` directamente (pese a `disable-model-invocation: true`) y lanzando subagentes Goldfish, reforzado por `PreToolUse`, `Stop` y `git_pre_commit.py`.
 - `engineering-standards.md`: seguridad, flujo en 3 fases, tipado estricto, idempotencia y los 4 estados UI + ARIA.
 
 ### 3. Dependencias, EGM, Skills y MCPs
