@@ -50,7 +50,7 @@ export const HarnessPropioPlugin = async ({ directory }) => {
             name: toolName === "write" ? "write_file" : "edit_file",
             args: {
               Path: String(args.filePath || args.file_path || args.path || ""),
-              Content: String(args.content || args.newString || ""),
+              Content: String(args.content || args.new_string || args.newString || ""),
             },
           },
           cwd,
@@ -60,6 +60,15 @@ export const HarnessPropioPlugin = async ({ directory }) => {
       const res = runPythonHook("pre_tool_guard.py", translated);
       if (res?.decision === "deny") {
         throw new Error(res.reason || "Bloqueado por harness-propio pre_tool_guard.");
+      }
+      if (res?.decision === "force_ask") {
+        const strictRaw = String(process.env.HARNESS_OPENCODE_STRICT ?? "0").trim().toLowerCase();
+        const strict = ["1", "true", "yes", "on"].includes(strictRaw);
+        const msg = res.reason || "Confirmación requerida por harness-propio pre_tool_guard.";
+        if (strict) {
+          throw new Error(msg);
+        }
+        process.stderr.write(`[harness aviso] ${msg}\n`);
       }
     },
     event: async ({ event }) => {

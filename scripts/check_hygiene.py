@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "hooks"))
+import _common  # noqa: E402
 
 SKIP_DIRS = frozenset({
     ".git",
@@ -26,6 +28,10 @@ SKIP_DIRS = frozenset({
 TEXT_SUFFIXES = frozenset({
     ".py",
     ".sh",
+    ".js",
+    ".ts",
+    ".mjs",
+    ".cjs",
     ".md",
     ".mdc",
     ".json",
@@ -46,50 +52,23 @@ EXECUTABLE_GLOBS = (
     "install.sh",
     "scripts/*.sh",
     "scripts/check_hygiene.py",
+    "scripts/config_merge.py",
     "scripts/lifecycle.py",
+    "skills/bundled/gauntlet-loop/scripts/blind_pair.py",
     "hooks/*.py",
     "hooks/verify.template.sh",
     "adapters/*/install.sh",
     "adapters/*/hook_bridge.py",
 )
 
+_NON_EXECUTABLE_HOOK_LIBS = frozenset({"hooks/_common.py"})
+
 # Avoid embedding the literal username pattern directly in code by matching generic home dirs
 # against the current user's username or hardcoded /Users/<name>/ / /home/<name>/ paths.
 _HARDCODED_HOME_RE = re.compile(r"/(?:Users|home)/([A-Za-z0-9._-]+)/")
 _ALLOWED_HOME_NAMES = frozenset({"user", "username", "tu-usuario", "your-user", "runner", "root"})
 
-_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    (
-        "clave privada PEM",
-        re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"),
-    ),
-    (
-        "token de GitHub",
-        re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{30,}|github_pat_[A-Za-z0-9_]{20,})\b"),
-    ),
-    (
-        "clave de acceso AWS",
-        re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    ),
-    (
-        "clave de API de Google",
-        re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),
-    ),
-    (
-        "clave live de OpenAI/Stripe",
-        re.compile(r"\b(?:sk-(?:live|proj)-[A-Za-z0-9_-]{20,}|sk_live_[0-9a-zA-Z]{24,})\b"),
-    ),
-    (
-        "token de Slack",
-        re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b"),
-    ),
-    (
-        "token JWT HASS_TOKEN literal",
-        re.compile(r"HASS_TOKEN\s*[:=]\s*[\"']?eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}"),
-    ),
-)
-
-_PLACEHOLDER_MARKERS = ("EXAMPLE", "YOUR_", "REPLACE_ME", "DUMMY", "PLACEHOLDER")
+_SECRET_PATTERNS = _common.SECRET_PATTERNS
 
 
 def _iter_repo_files(root: Path) -> list[Path]:
@@ -102,16 +81,11 @@ def _iter_repo_files(root: Path) -> list[Path]:
 
 
 def _is_test_fixture(rel: str) -> bool:
-    return rel.startswith("tests/") or rel == "scripts/check_hygiene.py"
+    return rel.startswith("tests/") or rel in ("scripts/check_hygiene.py", "hooks/_common.py")
 
 
-def _has_placeholder(text: str, match: re.Match[str]) -> bool:
-    start = text.rfind("\n", 0, match.start()) + 1
-    end = text.find("\n", match.end())
-    if end == -1:
-        end = len(text)
-    line_upper = text[start:end].upper()
-    return any(marker in line_upper for marker in _PLACEHOLDER_MARKERS)
+def _has_placeholder(match: re.Match[str]) -> bool:
+    return _common.has_placeholder_in_match(match.group(0))
 
 
 def _check_frontmatter(path: Path, required_keys: tuple[str, ...]) -> str | None:
@@ -136,11 +110,7 @@ def main() -> int:
     for path in files:
         rel = path.relative_to(ROOT).as_posix()
         basename = path.name.lower()
-        if (basename == ".env" or basename.startswith(".env.")) and basename not in {
-            ".env.example",
-            ".env.sample",
-            ".env.template",
-        }:
+        if (basename == ".env" or basename.startswith(".env.")) and basename not in _common.SAFE_ENV_NAMES:
             errors.append(f"[secreto] archivo de entorno real detectado: {rel}")
             continue
 
@@ -155,7 +125,7 @@ def main() -> int:
         if not _is_test_fixture(rel):
             for category, pattern in _SECRET_PATTERNS:
                 for match in pattern.finditer(text):
-                    if not _has_placeholder(text, match):
+                    if not _has_placeholder(match):
                         errors.append(f"[secreto] posible {category} en {rel}")
                         break
 
@@ -178,12 +148,14 @@ def main() -> int:
         except json.JSONDecodeError as exc:
             errors.append(f"[json] sintaxis inválida en {rel_json}: {exc.msg}")
 
-    # 3. Executable bits on shell/python entrypoints
+    # 3. Executable bits on shell/python entrypoints (skip import-only libraries)
     for pattern in EXECUTABLE_GLOBS:
         matches = sorted(ROOT.glob(pattern))
         for script in matches:
+            rel = script.relative_to(ROOT).as_posix()
+            if rel in _NON_EXECUTABLE_HOOK_LIBS:
+                continue
             if script.is_file() and not os.access(script, os.X_OK):
-                rel = script.relative_to(ROOT).as_posix()
                 errors.append(f"[permisos] falta +x en {rel}")
 
     # 4. YAML frontmatter on rules and bundled skills

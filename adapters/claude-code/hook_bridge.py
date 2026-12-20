@@ -13,9 +13,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
+
+_APPLY_PATCH_HEADER_RE = re.compile(
+    r"^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s*(.+)$|^\*\*\*\s+Move\s+to:\s*(.+)$"
+)
 
 # Locate shared hooks/ directory whether run from repo or installed under ~/.claude/hooks/
 _THIS_DIR = Path(__file__).resolve().parent
@@ -98,11 +103,67 @@ def _translate_pre_tool_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def _evaluate_apply_patch(tool_input: dict[str, Any], cwd: str) -> dict[str, str]:
+    patch = ""
+    for key in ("patch", "input", "command", "content"):
+        val = tool_input.get(key)
+        if isinstance(val, str) and "*** " in val:
+            patch = val
+            break
+    if not patch:
+        return {}
+
+    paths: list[str] = []
+    added_lines: list[str] = []
+    for line in patch.splitlines():
+        m = _APPLY_PATCH_HEADER_RE.match(line.strip())
+        if m:
+            target = (m.group(1) or m.group(2) or "").strip()
+            if target:
+                paths.append(target)
+        elif line.startswith("+") and not line.startswith("+++"):
+            added_lines.append(line[1:])
+
+    added_text = "\n".join(added_lines)
+    pending_ask: dict[str, str] | None = None
+    for path in paths:
+        res = pre_tool_guard.evaluate_pre_tool_use(
+            {
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": path, "Content": added_text},
+                },
+                "cwd": cwd,
+            }
+        )
+        if res.get("decision") == "deny":
+            return res
+        if res.get("decision") == "force_ask" and pending_ask is None:
+            pending_ask = res
+    if not paths and added_text:
+        category = pre_tool_guard.scan_secrets(added_text)
+        if category is not None:
+            return {
+                "decision": "deny",
+                "reason": (
+                    f"Bloqueado: se detectó un posible secreto ({category}) en el patch. "
+                    "Usa variables de entorno o !secret."
+                ),
+            }
+    return pending_ask or {}
+
+
 def handle_pre_tool_use(payload: dict[str, Any]) -> tuple[int, str, str]:
-    translated = _translate_pre_tool_payload(payload)
-    if not translated:
-        return 0, "", ""
-    res = pre_tool_guard.evaluate_pre_tool_use(translated)
+    tool_name = str(payload.get("tool_name") or "").lower()
+    if tool_name == "apply_patch":
+        tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        cwd = str(payload.get("cwd") or os.getcwd())
+        res = _evaluate_apply_patch(tool_input, cwd)
+    else:
+        translated = _translate_pre_tool_payload(payload)
+        if not translated:
+            return 0, "", ""
+        res = pre_tool_guard.evaluate_pre_tool_use(translated)
     decision = res.get("decision")
     reason = res.get("reason", "")
     if decision == "deny":

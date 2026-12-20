@@ -346,11 +346,12 @@ EOF
 elif [[ "${MODE}" == "global" && "${GLOBAL_GIT_HOOKS}" -eq 1 ]]; then
   GLOBAL_HOOKS_DIR="${HOME}/.githooks"
   if [[ "${DRY_RUN}" -eq 1 ]]; then
-    echo "[dry-run] copiar git_pre_commit.py y pre_tool_guard.py -> ${GLOBAL_HOOKS_DIR}/harness/"
+    echo "[dry-run] copiar _common.py, git_pre_commit.py y pre_tool_guard.py -> ${GLOBAL_HOOKS_DIR}/harness/"
     echo "[dry-run] instalar ${GLOBAL_HOOKS_DIR}/pre-commit (encadena hook local + git_pre_commit.py)"
     echo "[dry-run] git config --global core.hooksPath ${GLOBAL_HOOKS_DIR}"
   else
     mkdir -p "${GLOBAL_HOOKS_DIR}/harness"
+    cp "${SCRIPT_DIR}/hooks/_common.py" "${GLOBAL_HOOKS_DIR}/harness/_common.py"
     cp "${SCRIPT_DIR}/hooks/git_pre_commit.py" "${GLOBAL_HOOKS_DIR}/harness/git_pre_commit.py"
     cp "${SCRIPT_DIR}/hooks/pre_tool_guard.py" "${GLOBAL_HOOKS_DIR}/harness/pre_tool_guard.py"
     chmod +x "${GLOBAL_HOOKS_DIR}/harness/git_pre_commit.py" "${GLOBAL_HOOKS_DIR}/harness/pre_tool_guard.py"

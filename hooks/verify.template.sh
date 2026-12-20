@@ -71,39 +71,44 @@ import json
 import os
 import subprocess
 
-def run_git(*args: str):
-    res = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+def run_git(cwd: str, *args: str):
+    res = subprocess.run(
+        ["git", "-c", "core.quotepath=false", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     return res.stdout if res.returncode == 0 else None
 
-repo_root = (run_git("rev-parse", "--show-toplevel") or "").strip()
-git_dir = (run_git("rev-parse", "--git-dir") or "").strip()
-if repo_root and git_dir:
-    if not os.path.isabs(git_dir):
-        git_dir = os.path.join(repo_root, git_dir)
-    status = run_git("status", "--porcelain", "-uall") or ""
-    status_lines = "\n".join(sorted(line for line in status.splitlines() if line))
-    diff = run_git("diff", "HEAD")
-    if diff is None:
-        diff = run_git("diff") or ""
-    untracked_raw = run_git("ls-files", "--others", "--exclude-standard") or ""
-    untracked_meta = []
-    for rel in sorted(line for line in untracked_raw.splitlines() if line):
-        full_path = os.path.join(repo_root, rel)
-        try:
-            st = os.stat(full_path)
-            untracked_meta.append(f"{rel}:{st.st_size}:{st.st_mtime_ns}")
-        except OSError:
-            untracked_meta.append(f"{rel}:missing")
-    payload = "\n---\n".join([status_lines, diff, "\n".join(untracked_meta)])
-    diff_hash = hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()
-    marker = {
-        "status": os.environ.get("VERIFY_STATUS", "NOT_RUN"),
-        "diffHash": diff_hash,
-        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    }
-    marker_path = os.path.join(git_dir, ".verify_last_run")
-    with open(marker_path, "w", encoding="utf-8") as fh:
-        json.dump(marker, fh)
+repo_root = (run_git(os.getcwd(), "rev-parse", "--show-toplevel") or "").strip()
+if repo_root:
+    git_dir = (run_git(repo_root, "rev-parse", "--absolute-git-dir") or "").strip()
+    if git_dir:
+        status = run_git(repo_root, "status", "--porcelain", "-uall") or ""
+        status_lines = "\n".join(sorted(line for line in status.splitlines() if line))
+        diff = run_git(repo_root, "diff", "HEAD")
+        if diff is None:
+            diff = run_git(repo_root, "diff") or ""
+        untracked_raw = run_git(repo_root, "ls-files", "-z", "--others", "--exclude-standard") or ""
+        untracked_meta = []
+        for rel in sorted(item for item in untracked_raw.split("\0") if item):
+            full_path = os.path.join(repo_root, rel)
+            try:
+                st = os.stat(full_path)
+                untracked_meta.append(f"{rel}:{st.st_size}:{st.st_mtime_ns}")
+            except OSError:
+                untracked_meta.append(f"{rel}:missing")
+        payload = "\n---\n".join([status_lines, diff, "\n".join(untracked_meta)])
+        diff_hash = hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()
+        marker = {
+            "status": os.environ.get("VERIFY_STATUS", "NOT_RUN"),
+            "diffHash": diff_hash,
+            "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+        marker_path = os.path.join(git_dir, ".verify_last_run")
+        with open(marker_path, "w", encoding="utf-8") as fh:
+            json.dump(marker, fh)
 PY
 fi
 

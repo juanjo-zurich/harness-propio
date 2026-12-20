@@ -79,11 +79,11 @@ def handle_stop(payload: dict[str, Any]) -> tuple[int, str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
     if _is_disabled():
-        if argv and argv[0] == "before-shell":
+        if args and args[0] == "before-shell":
             sys.stdout.write('{"permission": "allow"}\n')
         return 0
-    args = sys.argv[1:] if argv is None else argv
     if len(args) != 1 or args[0] not in ("before-shell", "stop"):
         sys.stderr.write("Uso: hook_bridge.py <before-shell|stop>\n")
         return 0
